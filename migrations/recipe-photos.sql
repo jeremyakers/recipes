@@ -1,0 +1,10 @@
+CREATE TABLE recipe_photos (
+   id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+   recipe BIGINT NOT NULL,
+   mime VARCHAR(32) NOT NULL,
+   image MEDIUMBLOB NOT NULL,
+   caption VARCHAR(255) NOT NULL DEFAULT '',
+   is_public TINYINT(1) NOT NULL DEFAULT 0,
+   INDEX (recipe),
+   FOREIGN KEY (recipe) REFERENCES recipes(id) ON DELETE CASCADE
+) ENGINE=InnoDB;

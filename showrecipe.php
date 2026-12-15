@@ -1,4 +1,5 @@
 <?php require __DIR__ . '/header.php';
+   require_once __DIR__ . '/recipe-photos.php';
 
    $recipe = filter_var($_GET['recipeid'] ?? null, FILTER_VALIDATE_INT, array('options' => array('min_range' => 1)));
    $query = 'SELECT recipes.id, category category_id, categories.name category_name, recipes.name recipe_name, "time", servings, calories, energy_density, carbs, fat, protein, fiber, instructions FROM recipes INNER JOIN categories ON recipes.category = categories.id WHERE recipes.id = ?';
@@ -39,7 +40,10 @@
       </div>
    </div>
    <?php if($can_edit) { ?>
-      <a class="button primary" href="editrecipe.php?recipeid=<?= h($recipe) ?>">Edit recipe</a>
+      <div class="actions">
+         <?php if (recipe_import_endpoint()) { ?><a class="button" href="editrecipe.php?recipeid=<?= h($recipe) ?>&amp;import=1#import">Import ingredients</a><?php } ?>
+         <a class="button primary" href="editrecipe.php?recipeid=<?= h($recipe) ?>">Edit recipe</a>
+      </div>
    <?php } ?>
 </div>
 <section class="panel" aria-labelledby="recipe-nutrition">
@@ -63,10 +67,7 @@
 </section>
 <section class="panel browse-instructions" aria-labelledby="recipe-instructions">
    <h2 id="recipe-instructions">Instructions</h2>
-   <?php if(trim($row['instructions'] ?? '') === '') { ?>
-      <p class="muted">No instructions recorded.</p>
-   <?php } else { ?>
-      <div class="table-wrap"><?= recipe_instructions($row['instructions']) ?></div>
-   <?php } ?>
+   <?php if (trim($row['instructions'] ?? '') === '') { ?><p class="muted">No instructions recorded.</p><?php } ?>
+   <div class="table-wrap"><?php show_recipe_photos($recipe, $row['instructions'] ?? ''); ?></div>
 </section>
 <?php ui_end(); ?>

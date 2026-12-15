@@ -49,6 +49,47 @@
    min-width: 0;
 }
 
+.ingredient-unmeasured {
+   grid-column: 2 / span 2;
+   display: flex;
+   align-items: center;
+   gap: 6px;
+}
+
+#recipe-import-controls {
+   display: grid;
+   gap: 8px;
+   margin-top: 12px;
+}
+
+#recipe-import-controls p { margin: 0; }
+#recipe-import-controls .actions { align-items: end; }
+
+#recipe-import-attachments {
+   display: flex;
+   flex-wrap: wrap;
+   gap: 8px;
+   padding: 0;
+   margin: 0;
+   list-style: none;
+}
+
+#recipe-import-attachments li {
+   display: grid;
+   gap: 4px;
+   justify-items: start;
+}
+
+#recipe-import-attachments img {
+   display: block;
+   max-width: 100%;
+   width: 104px;
+   height: 86px;
+   object-fit: contain;
+   border: 1px solid var(--line);
+   border-radius: 6px;
+}
+
 .new-ingredient-note {
    margin: 0;
    color: var(--green);
@@ -138,7 +179,8 @@
    }
 
    .ingredient-row-fields .field:first-child,
-   .ingredient-row-fields .field:nth-child(4) {
+   .ingredient-row-fields .field:nth-child(4),
+   .ingredient-unmeasured {
       grid-column: 1 / -1;
    }
 }

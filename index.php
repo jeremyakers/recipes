@@ -76,7 +76,10 @@ $ingredients = array_values($_SESSION['recipe_ingredients_filter'] ?? array());
 <div class="page-heading">
    <h1>Recipes</h1>
    <?php if($can_edit) { ?>
-      <a class="button primary" href="editrecipe.php">New recipe</a>
+      <div class="actions">
+         <?php if (recipe_import_endpoint()) { ?><a class="button" href="editrecipe.php?import=1#import">Import recipe</a><?php } ?>
+         <a class="button primary" href="editrecipe.php">New recipe</a>
+      </div>
    <?php } ?>
 </div>
 <form class="panel browse-filter" method="get" action="index.php" aria-label="Filter recipes">

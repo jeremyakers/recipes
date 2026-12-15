@@ -10,6 +10,7 @@
       if (!ingredientsByName.has(key)) ingredientsByName.set(key, ingredient);
    });
    const units = new Map(estimateData.units.map(unit => [String(unit.id), unit]));
+   const hiddenMeasures = new WeakMap();
    let nextIndex = rows.children.length;
 
    function updateIngredient(row) {
@@ -25,18 +26,41 @@
    function prepareRow(row) {
       row.querySelector('[data-remove-ingredient]').hidden = false;
       updateIngredient(row);
+      updateMeasure(row);
    }
 
-   Array.from(rows.children).forEach(prepareRow);
-   add.hidden = false;
-   add.addEventListener('click', function () {
+   function updateMeasure(row) {
+      const unknown = row.querySelector('[data-ingredient-unmeasured]').checked;
+      const fields = row.querySelectorAll('[data-ingredient-amount], [data-ingredient-unit]');
+      if (unknown && !hiddenMeasures.has(row)) {
+         hiddenMeasures.set(row, Array.from(fields, field => field.value));
+         fields.forEach(field => { field.value = ''; });
+      } else if (!unknown && hiddenMeasures.has(row)) {
+         fields.forEach((field, index) => { field.value = hiddenMeasures.get(row)[index]; });
+         hiddenMeasures.delete(row);
+      }
+      fields.forEach(field => { field.disabled = unknown; });
+   }
+
+   function appendRow() {
       const row = template.content.firstElementChild.cloneNode(true);
       const index = String(nextIndex++);
       row.querySelectorAll('[name]').forEach(input => { input.name = input.name.replace('__index__', index); });
       rows.append(row);
       prepareRow(row);
       empty.hidden = true;
-      row.querySelector('[data-ingredient-name]').focus();
+      return row;
+   }
+
+   Array.from(rows.children).forEach(prepareRow);
+   add.hidden = false;
+   add.addEventListener('click', function () {
+      appendRow().querySelector('[data-ingredient-name]').focus();
+      refreshEstimates();
+   });
+   rows.addEventListener('change', function (event) {
+      if (!event.target.matches('[data-ingredient-unmeasured]')) return;
+      updateMeasure(event.target.closest('[data-ingredient-row]'));
       refreshEstimates();
    });
    rows.addEventListener('input', function (event) {
@@ -88,6 +112,7 @@
          name: row.querySelector('[data-ingredient-name]').value.trim(),
          amount: row.querySelector('[data-ingredient-amount]').value.trim(),
          unit: row.querySelector('[data-ingredient-unit]').value,
+         unmeasured: row.querySelector('[data-ingredient-unmeasured]').checked,
       })).filter(line => line.name || line.amount);
       if (useSaved) {
          useSaved.disabled = JSON.stringify(draft.map(rowKey)) !== savedKey || servings !== decimal(estimateData.savedServings);
@@ -100,6 +125,10 @@
       let missingServingSize = false;
       const totals = Object.fromEntries(nutrients.map(key => [key, 0]));
       for (const line of draft) {
+         if (line.unmeasured) {
+            missingWeight = true;
+            continue;
+         }
          const existing = ingredientsByName.get(line.name.toLowerCase());
          if (existing && Number(existing.recipe) > 0) {
             linked = true;
@@ -143,8 +172,8 @@
       useDraft.disabled = !ready || estimatedValues.some(output => output.textContent === '—');
       const status = !draft.length ? 'Add ingredients to see estimates.'
          : !(servings > 0) ? 'Enter a serving count to see estimates.'
-         : linked ? 'For linked recipes, use the saved calculation below.'
          : missingWeight ? 'Missing ingredient amount, unit or weight conversion.'
+         : linked ? 'For linked recipes, use the saved calculation below.'
          : missingServingSize ? 'Missing an ingredient’s serving size.'
          : useDraft.disabled ? 'Missing nutrient values. Use 0 only when the label says zero.'
          : 'Based on the current ingredients and servings.';
@@ -176,26 +205,321 @@
    if (ingredientsSection) ingredientsSection.scrollIntoView();
 
    // Keep the original HTML textarea as the fallback and submission source.
-   if (typeof document.execCommand !== 'function') return;
    const source = document.getElementById('instructions');
    const editor = document.getElementById('instructions-editor');
    const toolbar = document.getElementById('instructions-toolbar');
-   const original = editor.innerHTML;
-   source.hidden = document.getElementById('instructions-label').hidden = true;
-   editor.hidden = toolbar.hidden = false;
-   toolbar.querySelectorAll('button').forEach(function (button) {
-      button.addEventListener('mousedown', function (event) { event.preventDefault(); });
-      button.addEventListener('click', function () {
-         editor.focus();
-         document.execCommand(button.dataset.command, false, null);
+   if (typeof document.execCommand === 'function') {
+      const original = editor.innerHTML;
+      source.hidden = document.getElementById('instructions-label').hidden = true;
+      editor.hidden = toolbar.hidden = false;
+      toolbar.querySelectorAll('button').forEach(function (button) {
+         button.addEventListener('mousedown', function (event) { event.preventDefault(); });
+         button.addEventListener('click', function () {
+            editor.focus();
+            document.execCommand(button.dataset.command, false, null);
+         });
       });
-   });
-   editor.addEventListener('paste', function (event) {
-      event.preventDefault();
-      if (event.clipboardData) document.execCommand('insertText', false, event.clipboardData.getData('text/plain'));
-   });
-   editor.addEventListener('drop', function (event) { event.preventDefault(); });
-   source.form.addEventListener('submit', function () {
-      if (editor.innerHTML !== original) source.value = editor.innerHTML;
-   });
+      editor.addEventListener('paste', function (event) {
+         event.preventDefault();
+         if (event.clipboardData) document.execCommand('insertText', false, event.clipboardData.getData('text/plain'));
+      });
+      editor.addEventListener('drop', function (event) { event.preventDefault(); });
+      source.form.addEventListener('submit', function () {
+         if (editor.innerHTML !== original) source.value = editor.innerHTML;
+      });
+   }
+
+   const importPanel = document.getElementById('import');
+   if (importPanel) setupImport();
+
+   function setupImport() {
+      const controls = document.getElementById('recipe-import-controls');
+      const text = document.getElementById('recipe-import-text');
+      const file = document.getElementById('recipe-import-image');
+      const attachments = document.getElementById('recipe-import-attachments');
+      const useInstructions = document.getElementById('recipe-import-current');
+      const mode = document.getElementById('recipe-import-mode');
+      const replaceOption = document.getElementById('recipe-import-replace-option');
+      const replace = document.getElementById('recipe-import-replace');
+      const start = document.getElementById('recipe-import-start');
+      const status = document.getElementById('recipe-import-status');
+      const form = source.form;
+      const category = form.elements.category;
+      let categorySet = importPanel.dataset.hasRecipe === '1' || category.hasAttribute('data-category-set');
+      const images = new Map();
+      const uploadLimit = Number(importPanel.dataset.uploadLimit);
+      const totalLimit = Number(document.getElementById('recipe-photos').dataset.photoTotal);
+      let nextImage = 1;
+      const unitIds = new Map(estimateData.units.map(unit => [unit.sname.trim().toLowerCase(), String(unit.id)]));
+
+      function instructionsText() {
+         return (editor.hidden ? source.value : editor.innerText).trim();
+      }
+
+      function instructionsMarkup() {
+         return editor.hidden ? source.value : editor.innerHTML;
+      }
+
+      function refreshInstructionsButton() {
+         useInstructions.hidden = !instructionsText();
+         replaceOption.hidden = mode.value !== 'whole' || useInstructions.hidden;
+         if (replaceOption.hidden) replace.checked = false;
+      }
+
+      category.addEventListener('change', () => { categorySet = true; });
+      mode.addEventListener('change', refreshInstructionsButton);
+      [source, editor].forEach(field => field.addEventListener('input', refreshInstructionsButton));
+      useInstructions.addEventListener('click', function () {
+         const current = instructionsText();
+         if (!current) return;
+         const pasted = text.value.trim();
+         if (!pasted.includes(current)) text.value = [pasted, current].filter(Boolean).join('\n\n');
+         status.textContent = 'Current instructions are included in the import text.';
+         text.focus();
+      });
+      refreshInstructionsButton();
+      controls.hidden = false;
+
+      function addImage(blob) {
+         const number = nextImage++;
+         const compressedFile = new File([blob], `recipe-${number}.jpg`, {type: blob.type});
+         const item = document.createElement('li');
+         const preview = document.createElement('img');
+         const remove = document.createElement('button');
+         const url = URL.createObjectURL(compressedFile);
+         preview.src = url;
+         preview.alt = `Attached image ${number}`;
+         remove.type = 'button';
+         remove.className = 'button';
+         remove.disabled = true;
+         remove.textContent = 'Remove';
+         remove.setAttribute('aria-label', `Remove image ${number}`);
+         remove.addEventListener('click', function () {
+            URL.revokeObjectURL(url);
+            images.delete(remove);
+            item.remove();
+            attachments.hidden = images.size === 0;
+            document.dispatchEvent(new CustomEvent('recipe-import-remove', {detail: {file: compressedFile}}));
+            status.textContent = 'Image removed.';
+            file.focus();
+         });
+         images.set(remove, compressedFile);
+         item.append(preview, remove);
+         attachments.append(item);
+         attachments.hidden = false;
+         document.dispatchEvent(new CustomEvent('recipe-import-image', {detail: {file: compressedFile}}));
+      }
+
+      async function attachImages(blobs) {
+         setBusy(true);
+         status.textContent = 'Preparing images…';
+         let failed = 0;
+         let limitReached = false;
+         let totalSize = Array.from(images.values()).reduce((total, file) => total + file.size, 0);
+         for (const blob of blobs) {
+            if (images.size >= uploadLimit || totalSize >= totalLimit) {
+               limitReached = true;
+               break;
+            }
+            try {
+               const compressed = await compressImage(blob);
+               if (totalSize + compressed.size > totalLimit) {
+                  limitReached = true;
+                  continue;
+               }
+               addImage(compressed);
+               totalSize += compressed.size;
+            } catch {
+               failed++;
+            }
+         }
+         setBusy(false);
+         status.textContent = [
+            images.size ? `${images.size} image${images.size === 1 ? '' : 's'} attached.` : '',
+            failed ? `Could not read ${failed} image${failed === 1 ? '' : 's'}. Try JPG, PNG or a screenshot.` : '',
+            limitReached ? 'Upload limit reached. Remove an image to add more.' : '',
+         ].filter(Boolean).join(' ');
+      }
+
+      function setBusy(busy) {
+         [start, file, mode, replace, useInstructions, ...images.keys()].forEach(field => { field.disabled = busy; });
+         text.readOnly = busy;
+         if (form.elements.lines_complete)
+            form.querySelector('.save-recipe button[type=submit]').disabled = busy;
+      }
+
+      file.addEventListener('change', function () {
+         const blobs = Array.from(file.files);
+         file.value = '';
+         if (blobs.length && !start.disabled) attachImages(blobs);
+      });
+      text.addEventListener('paste', function (event) {
+         if (!event.clipboardData || start.disabled) return;
+         const blobs = Array.from(event.clipboardData.files).filter(file => file.type.startsWith('image/'));
+         if (!blobs.length) return;
+         const pasted = event.clipboardData.getData('text/plain');
+         event.preventDefault();
+         if (pasted) text.setRangeText(pasted, text.selectionStart, text.selectionEnd, 'end');
+         attachImages(blobs);
+      });
+
+      start.addEventListener('click', async function () {
+         const input = text.value.trim();
+         if (!input && !images.size) {
+            status.textContent = 'Paste recipe text or add an image first.';
+            text.focus();
+            return;
+         }
+         const body = new FormData();
+         body.append('recipe_token', form.elements.recipe_token.value);
+         body.append('text', input);
+         images.forEach(image => body.append('image[]', image));
+         const whole = mode.value === 'whole';
+         const replaceMarkup = whole && replace.checked ? instructionsMarkup() : null;
+         replace.checked = false;
+         setBusy(true);
+         status.textContent = 'Reading recipe…';
+         try {
+            const response = await fetch('importrecipe.php', {method: 'POST', body});
+            const result = await response.json();
+            if (typeof result?.error === 'string' && result.error) {
+               status.textContent = result.error;
+            } else if (response.ok && Array.isArray(result?.recipe?.lines)) {
+               applyRecipe(result.recipe, whole, replaceMarkup);
+            } else {
+               throw new Error();
+            }
+         } catch {
+            status.textContent = 'Import failed. Your draft is unchanged. Try again or enter the recipe below.';
+         } finally {
+            setBusy(false);
+         }
+      });
+
+      const clean = value => typeof value === 'string' ? value.trim() : '';
+      const nameKey = name => name.trim().replace(/\s+/g, ' ').toLowerCase();
+
+      function applyRecipe(recipe, whole, replaceMarkup) {
+         let added = 0;
+         let duplicates = 0;
+         let unknown = 0;
+         let copied = 0;
+         let kept = 0;
+         let instructionsReplaced = false;
+         let unmatchedCategory = false;
+         const names = new Set(Array.from(rows.children, row => nameKey(row.querySelector('[data-ingredient-name]').value)));
+         let blankRow = Array.from(rows.children).find(row => Array.from(row.querySelectorAll('input, select'))
+            .every(field => field.type === 'checkbox' ? !field.checked : !field.value));
+         for (const line of recipe.lines) {
+            const name = clean(line?.name);
+            const key = nameKey(name);
+            if (!key) continue;
+            if (names.has(key)) {
+               duplicates++;
+               continue;
+            }
+            names.add(key);
+            const row = blankRow || appendRow();
+            blankRow = null;
+            const amount = clean(line.amount);
+            const unit = clean(line.unit);
+            const unitId = unitIds.get(unit.toLowerCase());
+            const number = ingredientAmount(amount);
+            const measured = Number.isFinite(number) && number > 0 && unitId !== undefined;
+            const note = clean(line.comment);
+            row.querySelector('[data-ingredient-name]').value = name;
+            row.querySelector('[data-ingredient-amount]').value = measured ? amount : '';
+            row.querySelector('[data-ingredient-unit]').value = measured ? unitId : '';
+            row.querySelector('[name$="[comment]"]').value = [
+               note, !measured && (amount || unit) ? `Source measure: ${[amount, unit].filter(Boolean).join(' ')}` : '',
+            ].filter(Boolean).join(' — ');
+            row.querySelector('[data-ingredient-unmeasured]').checked = !measured;
+            prepareRow(row);
+            added++;
+            if (!measured) unknown++;
+         }
+         if (whole) {
+            for (const field of ['name', 'servings', 'time', ...nutrients, 'ed']) {
+               const value = clean(recipe[field]);
+               if (!value) continue;
+               const input = form.elements[field];
+               if (input.value.trim()) {
+                  if (input.value.trim() !== value) kept++;
+               } else if (field === 'name' || Number.isFinite(decimal(value))) {
+                  input.value = value;
+                  copied++;
+               }
+            }
+            const label = clean(recipe.category);
+            if (label) {
+               const option = Array.from(category.options).find(option =>
+                  option.value === label || nameKey(option.text) === nameKey(label));
+               if (categorySet) {
+                  if (!option || category.value !== option.value) kept++;
+               } else if (option) {
+                  category.value = option.value;
+                  categorySet = true;
+                  copied++;
+               } else {
+                  unmatchedCategory = true;
+               }
+            }
+            const instructions = clean(recipe.instructions);
+            if (instructions) {
+               const current = instructionsText();
+               const populated = current || (!editor.hidden && editor.querySelector('img'));
+               const canReplace = replaceMarkup !== null && replaceMarkup === instructionsMarkup();
+               if (populated && !canReplace) {
+                  if (current !== instructions) kept++;
+               } else if (current !== instructions) {
+                  const plain = document.createElement('div');
+                  instructions.split(/\r\n?|\n/).forEach((line, index) => {
+                     if (index) plain.append(document.createElement('br'));
+                     plain.append(line);
+                  });
+                  if (editor.hidden) source.value = plain.innerHTML;
+                  else editor.replaceChildren(...plain.childNodes);
+                  if (populated) instructionsReplaced = true;
+                  else copied++;
+               }
+            }
+         }
+         refreshEstimates();
+         refreshInstructionsButton();
+         status.textContent = [
+            `${added} ingredient${added === 1 ? '' : 's'} added.`,
+            duplicates ? `${duplicates} duplicate${duplicates === 1 ? '' : 's'} skipped.` : '',
+            unknown ? `${unknown} added with an unknown amount. Check their notes.` : '',
+            copied ? `${copied} recipe field${copied === 1 ? '' : 's'} filled.` : '',
+            kept ? `${kept} existing field${kept === 1 ? '' : 's'} kept.` : '',
+            instructionsReplaced ? 'Instructions replaced.' : '',
+            unmatchedCategory ? 'Imported category did not match; choose one below.' : '',
+            added || copied || instructionsReplaced ? 'Review the draft before saving.' : 'No changes to the draft.',
+         ].filter(Boolean).join(' ');
+      }
+   }
+
+   async function compressImage(blob) {
+      const url = URL.createObjectURL(blob);
+      try {
+         const photo = new Image();
+         photo.src = url;
+         await photo.decode();
+         const canvas = document.createElement('canvas');
+         const context = canvas.getContext('2d');
+         let scale = Math.min(1, 2000 / Math.max(photo.naturalWidth, photo.naturalHeight));
+         for (let attempt = 0; attempt < 5; attempt++, scale *= 0.75) {
+            canvas.width = Math.max(1, Math.round(photo.naturalWidth * scale));
+            canvas.height = Math.max(1, Math.round(photo.naturalHeight * scale));
+            context.fillStyle = '#fff';
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            context.drawImage(photo, 0, 0, canvas.width, canvas.height);
+            const jpeg = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+            if (jpeg?.type === 'image/jpeg' && jpeg.size > 0 && jpeg.size < 2000000) return jpeg;
+         }
+         throw new Error();
+      } finally {
+         URL.revokeObjectURL(url);
+      }
+   }
 }());

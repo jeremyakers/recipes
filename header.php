@@ -46,6 +46,11 @@ function usda_api_key()
    return app_config_value('usda_api_key', ['RECIPES_USDA_API_KEY', 'USDA_API_KEY']);
 }
 
+function recipe_import_endpoint()
+{
+   return app_config_value('recipe_import_endpoint', ['RECIPES_QWEN_ENDPOINT']);
+}
+
 function recipe_db_settings($account)
 {
    $username = db_config_value('username', ['RECIPES_DB_USER', 'DB_USER', 'DB_USERNAME', 'MYSQL_USER'], $account);
@@ -75,6 +80,9 @@ function ui_start($title, $active, $extraCss = null)
       <meta name="viewport" content="width=device-width, initial-scale=1">
       <title><?= h($title) ?> · Recipe book</title>
       <link rel="stylesheet" href="ui.css">
+      <?php if (in_array($extraCss, ['recipe-editor.css', 'browse.css'], true)): ?>
+         <link rel="stylesheet" href="recipe-photos.css">
+      <?php endif ?>
       <?php if ($extraCss): ?><link rel="stylesheet" href="<?= h($extraCss) ?>"><?php endif ?>
    </head>
    <body>
@@ -121,6 +129,12 @@ function csrf_field()
    return '<input type="hidden" name="recipe_token" value="' . $_SESSION['recipe_token'] . '">';
 }
 
+function valid_recipe_token()
+{
+   $token = $_POST['recipe_token'] ?? null;
+   return is_string($token) && isset($_SESSION['recipe_token']) && hash_equals($_SESSION['recipe_token'], $token);
+}
+
 function require_editor()
 {
    global $can_edit, $dbh;
@@ -130,8 +144,7 @@ function require_editor()
    }
    if (isset($_POST['save']) || isset($_POST['delete']) || isset($_POST['addingredient'])
        || isset($_POST['remingredient']) || isset($_POST['update'])) {
-      $token = $_POST['recipe_token'] ?? null;
-      if (!is_string($token) || !isset($_SESSION['recipe_token']) || !hash_equals($_SESSION['recipe_token'], $token)) {
+      if (!valid_recipe_token()) {
          http_response_code(403);
          exit('Please reload the editor and try again.');
       }
@@ -359,6 +372,14 @@ function db_fetch_array($result)
          else
             $commenttext = "";
 
+         if ((float) $amount === 0.0 && $row['sname'] === 'count') {
+            $missing[] = $row['name'];
+            ++$count;
+            if ($can_edit)
+               $iname = "<a href=\"editingredient.php?returnrecipe=$recipeid&amp;ingredientid=$ingredient\">$iname</a>";
+            echo "<tr><td>$iname <span class=\"muted\">(amount unknown)</span>$edittext<td>—$commenttext";
+            continue;
+         }
 	 if($recipe)
 	 {
 	    echo "<TR><TD>$amount $sname <B><A HREF=\"showrecipe.php?recipeid=$recipe\">$iname:</A></B>$edittext<TD>--$commenttext\n";
@@ -466,7 +487,7 @@ function db_fetch_array($result)
       [$total_oz, $total_cost, , , , , , , $missing] = $totals;
       echo "</TABLE>";
       if ($missing) {
-         echo '<p class="notice">Ingredient totals are incomplete. Check serving size and weight for: '
+         echo '<p class="notice">Ingredient totals are incomplete. Check amount, serving size and weight for: '
             . h(implode(', ', array_unique($missing))) . '.</p>';
       }
       if ($total_oz > 0)

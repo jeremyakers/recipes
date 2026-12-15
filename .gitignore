@@ -11,6 +11,7 @@ config.local.php
 /.env
 /.env.*
 *.sql
+!migrations/*.sql
 *.sql.gz
 *.log
 /header.inc

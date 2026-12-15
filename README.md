@@ -42,6 +42,38 @@ For each setting, the environment names below are tried left to right:
 Editor-specific credentials override the shared username and password for
 writes. If no credentials are configured, the two accounts remain separate.
 
+## Recipe photos
+
+Run `migrations/recipe-photos.sql` once in the recipes database before
+deploying this version. Grant the browsing account SELECT on `recipe_photos`
+and the editing account SELECT, INSERT, UPDATE and DELETE. Back up that table
+alongside the recipes. No photo files belong in the web directory or Git.
+
+Pictures attached to a recipe can also appear within the instructions.
+They are home-only unless you explicitly make a photo public. For example,
+you can keep a reference page private while sharing a photo of your dish.
+Deleting the recipe deletes its attachments.
+
+## Import from a photo, screenshot or text
+
+Set `$app_config['recipe_import_endpoint']` or `RECIPES_QWEN_ENDPOINT` to the
+full chat completions URL on your private network. PHP needs the cURL extension.
+The server needs to serve
+`qwen3.8-flash-next-nvfp4-sglang` with image input and structured output.
+Without a configured endpoint you can still create and edit recipes manually.
+
+On the home network, start with **Import recipe** or open a saved recipe and
+choose **Import ingredients**. Use the existing directions, paste a recipe or
+provide one or more pictures. The app sends the input to your configured
+model, not to an external AI service. Check the draft
+before saving, especially measurements and nutrition. Only **Save recipe**
+writes the recipe and any new ingredient names.
+
+Where the source gives no quantity, mark the amount unknown or fill it in.
+The existing schema stores an unknown measurement as zero with the count unit;
+the editor shows it as unknown, and ingredient-based nutrition remains
+incomplete. An ordinary measured ingredient still requires a positive amount.
+
 ## USDA FoodData Central
 
 Set `$app_config['usda_api_key']` in the local configuration or set

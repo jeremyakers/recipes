@@ -2,6 +2,7 @@
 require __DIR__.'/header.php';
 require_editor();
 require_once __DIR__.'/recipe-lines.php';
+require_once __DIR__.'/recipe-photos.php';
 
 $recipeid = filter_var($_POST['recipeid'] ?? $_GET['recipeid'] ?? 0, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
 if (isset($_POST['new']))
@@ -101,7 +102,9 @@ if (isset($_POST['save'])) {
          $savedId = $recipeid ?: (int) $dbh->lastInsertId();
          if ($editingLines)
             save_recipe_lines($dbh, $savedId, $draftRows);
+         save_recipe_photos($dbh, $savedId);
          $dbh->commit();
+         clear_recipe_photo_draft();
          $_SESSION['recipe_editor_saved'] = $savedId;
          header('Location: editrecipe.php?recipeid=' . $savedId, true, 303);
          exit;
@@ -157,6 +160,7 @@ $ingredientNames = array_column($ingredientData, 'name');
 $ingredientNamesFolded = array_map('strtolower', $ingredientNames);
 $scrollToIngredients = ($_POST['scrollto'] ?? $_GET['scrollto'] ?? '') === 'ingredient';
 $usdaAvailable = (bool) usda_api_key();
+$importAvailable = (bool) recipe_import_endpoint();
 
 function editor_ingredient_row($index, $row, $units, $nutritionFields, $ingredientNamesFolded, $usdaAvailable)
 {
@@ -190,7 +194,11 @@ function editor_ingredient_row($index, $row, $units, $nutritionFields, $ingredie
          <label class="field">Note (optional)
             <input name="<?= $prefix ?>[comment]" value="<?= h($value('comment')) ?>">
          </label>
-         <button type="button" class="button" data-remove-ingredient hidden>Remove</button>
+          <button type="button" class="button" data-remove-ingredient hidden>Remove</button>
+          <label class="ingredient-unmeasured">
+             <input type="checkbox" name="<?= $prefix ?>[unmeasured]" value="1" data-ingredient-unmeasured<?= $value('unmeasured') === '1' ? ' checked' : '' ?>>
+             Amount unknown
+          </label>
       </div>
       <p class="new-ingredient-note" data-new-ingredient aria-live="polite"><?= $new ? 'New name: added on Save if it is not already in your ingredients.' : '' ?></p>
       <fieldset class="ingredient-nutrition" data-new-nutrition<?= $new ? '' : ' hidden disabled' ?>>
@@ -232,7 +240,36 @@ ui_start($title, 'recipes', 'recipe-editor.css');
          <a href="<?= h($editorUrl) ?>" target="_blank" rel="noopener">Open editor (new tab)</a>
       <?php } ?></p>
    <?php } ?>
-   <form id="recipe-editor-form" method="post" action="<?= h($editorUrl) ?>">
+   <?php if ($importAvailable) { ?>
+      <details class="panel" id="import"<?= ($_GET['import'] ?? '') === '1' ? ' open' : '' ?> data-has-recipe="<?= $recipeid ? '1' : '0' ?>" data-upload-limit="<?= (int) ini_get('max_file_uploads') ?>">
+         <summary>Import from text or photo</summary>
+         <noscript><p>Enable JavaScript to import. You can still enter your recipe below.</p></noscript>
+         <div id="recipe-import-controls" hidden>
+            <label class="field" for="recipe-import-text">Recipe text or screenshot</label>
+            <textarea id="recipe-import-text" rows="4" aria-describedby="recipe-import-help"></textarea>
+            <p class="muted" id="recipe-import-help">Paste text or screenshots here, or choose photos below. You can include text and images. Photos are attached when you save and are visible only on the home network by default.</p>
+            <div class="actions">
+               <label class="field">Photos <input type="file" id="recipe-import-image" accept="image/*" multiple></label>
+               <button type="button" class="button" id="recipe-import-current" hidden>Use current instructions</button>
+            </div>
+            <ul id="recipe-import-attachments" aria-label="Images attached for import" hidden></ul>
+            <div class="actions">
+               <label class="field">Import
+                  <select id="recipe-import-mode">
+                     <option value="ingredients"<?= $recipeid ? ' selected' : '' ?>>Ingredients only</option>
+                     <option value="whole"<?= $recipeid ? '' : ' selected' ?>>Whole recipe (fill empty fields)</option>
+                  </select>
+               </label>
+               <button type="button" class="button" id="recipe-import-start">Import to draft</button>
+            </div>
+            <div id="recipe-import-replace-option" hidden>
+               <label><input type="checkbox" id="recipe-import-replace"> Replace existing instructions</label>
+            </div>
+            <p id="recipe-import-status" role="status">Review the draft before saving. Import does not save your recipe.</p>
+         </div>
+      </details>
+   <?php } ?>
+   <form id="recipe-editor-form" method="post" enctype="multipart/form-data" action="<?= h($editorUrl) ?>">
       <?= csrf_field() ?>
       <input type="hidden" name="lines_present" value="1">
       <input type="hidden" name="save" value="1">
@@ -245,7 +282,7 @@ ui_start($title, 'recipes', 'recipe-editor.css');
                <input name="name" id="name" value="<?= h($recipe['name']) ?>" required>
             </label>
             <label class="field">Category
-               <select name="category"><?php print_category_options($recipe['category']); ?></select>
+                <select name="category"<?= $recipe['category'] !== '' ? ' data-category-set' : '' ?>><?php print_category_options($recipe['category']); ?></select>
             </label>
             <?php foreach (['servings', 'time'] as $field) { ?>
                <label class="field"><?= h($recipeFields[$field]) ?>
@@ -257,7 +294,7 @@ ui_start($title, 'recipes', 'recipe-editor.css');
 
       <section class="panel" id="ingredients" aria-labelledby="recipe-ingredients-heading"<?= $scrollToIngredients ? ' data-scroll-to-ingredients' : '' ?>>
          <h2 id="recipe-ingredients-heading">Ingredients</h2>
-         <p class="muted">Choose a suggestion or type a new ingredient. Enter amounts such as 0.5, 1/2 or 1 1/2.</p>
+          <p class="muted">Choose a suggestion or type a new ingredient. Enter amounts such as 0.5, 1/2 or 1 1/2. If you don’t know the measure, mark Amount unknown and leave Amount and Unit blank.</p>
          <noscript><p class="muted">Enable JavaScript to add and remove ingredient rows or enter nutrition for a new ingredient.</p></noscript>
          <datalist id="ingredient-options">
             <?php foreach ($ingredientNames as $name) { ?>
@@ -317,6 +354,8 @@ ui_start($title, 'recipes', 'recipe-editor.css');
          <div id="instructions-editor" role="textbox" aria-label="Instructions" aria-multiline="true" contenteditable="true" hidden><?= recipe_instructions($recipe['instructions'] ?? '') ?></div>
       </section>
 
+      <?php render_recipe_photos($recipeid); ?>
+
       <?php if (!$incompletePost) { ?><input type="hidden" name="lines_complete" value="1"><?php } ?>
       <div class="actions save-recipe">
          <button type="submit" class="button primary"<?= $incompletePost ? ' disabled' : '' ?>>Save recipe</button>
@@ -353,7 +392,7 @@ ui_start($title, 'recipes', 'recipe-editor.css');
             <p>Save a serving count above to see estimates per serving.</p>
          <?php } ?>
          <?php if ($missing) { ?>
-            <p class="notice">Incomplete estimate. Check serving size and weight for <?= h(implode(', ', array_unique($missing))) ?>. These totals cannot be copied to the recipe.</p>
+             <p class="notice">Incomplete estimate. Check amount, serving size and weight for <?= h(implode(', ', array_unique($missing))) ?>. These totals cannot be copied to the recipe.</p>
          <?php } ?>
           <dl class="nutrition-pairs calculated-nutrition">
             <div><dt>Recipe weight</dt><dd><?= h(round($ounces, 1)) ?> oz</dd></div>
@@ -386,5 +425,6 @@ ui_start($title, 'recipes', 'recipe-editor.css');
    'savedServings' => $stored['servings'] ?? null,
 ], JSON_HEX_TAG | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR) ?></script>
 <script src="recipe-editor.js" defer></script>
+<script src="recipe-photos.js" defer></script>
 <?php if ($usdaAvailable) { ?><script src="usda.js" defer></script><?php } ?>
 <?php ui_end(); ?>
