@@ -1,0 +1,76 @@
+.browse-nutrition {
+   display: flex;
+   flex-wrap: wrap;
+   gap: 0 8px;
+   font-size: .875rem;
+}
+
+.browse-nutrition span {
+   white-space: nowrap;
+}
+
+.browse-nutrition.browse-phone {
+   display: none;
+}
+
+.browse-link,
+.table-wrap th > a {
+   display: inline-flex;
+   align-items: center;
+   min-height: 44px;
+   overflow-wrap: break-word;
+}
+.browse-recipes.wide td:nth-child(2) { min-width: 195px; }
+.browse-recipes.wide td:first-child { min-width: 110px; }
+.browse-recipes.wide th { vertical-align: bottom; }
+.browse-recipes.wide th > a { min-height: 0; }
+.browse-recipes.wide td, .browse-recipes.wide th { padding: 10px 7px; }
+.browse-recipes .button { padding-inline: 10px; }
+
+.browse-stats {
+   display: grid;
+   grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+   gap: 8px 16px;
+   margin: 0;
+}
+
+.browse-stats dt {
+   color: var(--muted);
+   font-size: .875rem;
+}
+
+.browse-stats dd {
+   margin: 0;
+   font-weight: 600;
+}
+
+.browse-instructions,
+.page-heading h1 {
+   overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+   .browse-nutrition.browse-phone {
+      display: flex;
+      min-width: 128px;
+   }
+
+   .browse-recipes td:first-child { overflow-wrap: anywhere; }
+   .browse-recipes.wide td:first-child { min-width: 80px; }
+   .browse-recipes.wide td:nth-child(2) { min-width: 185px; }
+   .browse-filter .grid { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+   .browse-filter .field:first-child { grid-column: 1 / -1; }
+   .browse-filter > :not([type=hidden]) + * { margin-top: 8px; }
+   .browse-filter select { padding-inline: 6px; }
+   .browse-filter:has([name=ingredient_search]) .grid { grid-template-columns: 1fr; }
+   [aria-labelledby=ingredient-results] td:first-child { min-width: 235px; }
+   .browse-nutrition span { white-space: normal; }
+   .table-wrap th > a { overflow-wrap: normal; }
+}
+.browse-filter > :not([type=hidden]) + * {
+   margin-top: 16px;
+}
+
+.browse-filter summary {
+   min-height: 44px;
+}

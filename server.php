@@ -1,16 +1,16 @@
 <?php
-require "header.inc";
+require __DIR__.'/header.php';
+require_editor();
 
-$searchterm = '';
-if(isset($_POST['searchterm']))
-   $searchterm = addslashes($_POST['searchterm']);
+$term = $_POST['searchterm'] ?? $_GET['searchterm'] ?? '';
+if(!is_string($term))
+   exit('<ul></ul>');
 
-echo "<ul>";
-$sql = "SELECT name FROM ingredients WHERE name LIKE '%" . $searchterm . "%'";
-$rs = dbquery($sql);
-while($data = db_fetch_array($rs))
+$result = dbquery('SELECT name FROM ingredients WHERE name LIKE ?', $dbh, array('%' . $term . '%'));
+echo '<ul>';
+if($result)
 {
-   echo "<li>" . stripslashes($data['name']) . "</li>";
+   while($row = db_fetch_array($result))
+      echo '<li>' . h($row['name']) . '</li>';
 }
-echo "</ul>";
-?>
+echo '</ul>';

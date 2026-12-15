@@ -1,204 +1,390 @@
 <?php
-   require "header.inc";
-   include "layout.inc";
+require __DIR__.'/header.php';
+require_editor();
+require_once __DIR__.'/recipe-lines.php';
 
-   
-   $recipeid = request_int('recipeid', 0);
+$recipeid = filter_var($_POST['recipeid'] ?? $_GET['recipeid'] ?? 0, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+if (isset($_POST['new']))
+   $recipeid = 0;
 
-   if(request_bool('new', $_POST))
-   {
-      $recipeid = 0;
-      $new = true;
-   }
-   else
-      $new = false;
+$recipeFields = [
+   'name' => 'Name', 'time' => 'Time (minutes)', 'category' => 'Category', 'servings' => 'Servings',
+   'calories' => 'Calories', 'energy_density' => 'Energy density (kcal/g)', 'carbs' => 'Carbs (g)',
+   'fat' => 'Fat (g)', 'protein' => 'Protein (g)', 'fiber' => 'Fiber (g)', 'instructions' => 'Instructions',
+];
+$nutritionFields = array_slice($recipeFields, 4, 6, true);
+$ingredientNutrition = [
+   'serving_size' => 'Serving size (g)', 'calories' => 'Calories', 'carbs' => 'Carbs (g)',
+   'fat' => 'Fat (g)', 'protein' => 'Protein (g)', 'fiber' => 'Fiber (g)',
+   'ounces_cup' => 'Weight per cup (oz)', 'size' => 'Weight per item (oz)',
+];
+$recipe = array_fill_keys(array_keys($recipeFields), '');
+$draftRows = [];
+$snapshot = '';
+$error = '';
+$status = 200;
+$stored = null;
+$editingLines = isset($_POST['save'], $_POST['lines_present']);
+$incompletePost = $editingLines && ($_POST['lines_complete'] ?? '') !== '1';
 
-   $save = request_bool('save', $_POST);
-   $delete = request_bool('delete', $_POST);
-
-   $name = "";
-   $time = "";
-   $category = 0;
-   $servings = "";
-   $calories = "";
-   $ed = "";
-   $carbs = "";
-   $fat = "";
-   $protein = "";
-   $fiber = "";
-   $instructions = "";
-
-   $format_select = request_value('format_select', '', $_POST);
-   $search = request_value('search', '', $_POST);
-   $recipe_search = request_value('recipe_search', '', $_POST);
-   $category_select = request_int('category_select', 0, $_POST);
-   $idisplay = request_int('idisplay', 0, $_POST);
-
-
-   if(isset($_POST['edit']) || ($recipeid && !$delete))
-      $edit = true;
-   else
-      $edit = false;
-
-   if(!$save && !$edit && !$new && !$recipeid)
-   {
-      $recipeid = 0;
-      $new = true;
-   }
-
-   if($save)
-   {
-      $name = request_value('name', '', $_POST);
-      $time = request_value('time', '', $_POST);
-      $category = request_int('category', 0, $_POST);
-      $servings = request_value('servings', '', $_POST);
-      $calories = request_value('calories', '', $_POST);
-      $ed = request_value('ed', '', $_POST);
-      $carbs = request_value('carbs', '', $_POST);
-      $fat = request_value('fat', '', $_POST);
-      $protein = request_value('protein', '', $_POST);
-      $fiber = request_value('fiber', '', $_POST);
-      $instructions = request_value('instructions', '', $_POST);
-
-
-      if(!$recipeid)
-      {
-	 $query = "INSERT INTO recipes (name, `time`, category, servings, calories, energy_density, carbs, fat, protein, fiber, instructions) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-	 $params = array($name, $time, $category, $servings, $calories, $ed, $carbs, $fat, $protein, $fiber, $instructions);
-	 $types = 'ssissssssss';
-      }
-      else
-      {
-	 $query = "UPDATE recipes SET name = ?, `time` = ?, category = ?, servings = ?, calories = ?, energy_density = ?, carbs = ?, fat = ?, protein = ?, fiber = ?, instructions = ? WHERE id = ?";
-	 $params = array($name, $time, $category, $servings, $calories, $ed, $carbs, $fat, $protein, $fiber, $instructions, $recipeid);
-	 $types = 'ssissssssssi';
-      }
-
-      dbquery_prepared($query, $types, $params, $dbh) or die("Error updating records: " . db_error($dbh));
-      echo "Recipe saved successfully.<BR>";
-      echo "<FORM METHOD='POST'><INPUT TYPE=\"HIDDEN\" NAME=\"format_select\" VALUE=\"" . h($format_select) . "\"><INPUT TYPE=HIDDEN NAME=\"category_select\" VALUE=\"" . h($category_select) . "\"><INPUT TYPE=\"HIDDEN\" NAME=\"recipe_search\" VALUE=\"" . h($recipe_search) . "\"><INPUT TYPE=\"HIDDEN\" NAME=\"search\" VALUE=\"" . h($search) . "\"><INPUT TYPE='Submit' NAME='new' VALUE='Add another'></FORM>";
-      if(!$recipeid)
-	 $recipeid = db_insert_id($dbh);
-      $edit = 1;
-   }
-
-
-   if($edit)
-   {
-      if(!$recipeid)
-      {
-         echo "You must select a recipe to edit.";
-         exit;
-      }
-
-      $result = dbquery_prepared("SELECT name, `time`, category, servings, calories, energy_density, carbs, fat, protein, fiber, instructions FROM recipes WHERE id = ?", 'i', array($recipeid), $dbh) or die("Error in query: " . db_error($dbh));
-      if(!$result || !($row = db_fetch_array($result)))
-      {
-         echo "Recipe not found.: $recipeid";
-         exit;
-      }
-      $name = $row['name'];
-      $time = $row['time'];
-      $category = $row['category'];
-      $servings = $row['servings'];
-      $calories = $row['calories'];
-      $ed = $row['energy_density'];
-      $carbs = $row['carbs'];
-      $fat = $row['fat'];
-      $protein = $row['protein'];
-      $fiber = $row['fiber'];
-      $instructions = $row['instructions'];
-   }
-   else if($delete)
-   {
-      if(!request_confirmed('deleteconfirm', $_POST))
-      {
-         echo "You must select 'Yes' from the confirmation pull down option.";
-         exit;
-      }
-
-      if(!$recipeid)
-      {
-         echo "Recipe not found.";
-         exit;
-      }
-
-      dbquery_prepared("DELETE FROM recipes WHERE id = ?", 'i', array($recipeid), $dbh) or die("Error deleting record: " . db_error());
-      echo "Recipe deleted.<BR>";
-      echo "<A HREF=\"index.php\">&gt; Back to recipes search page &lt;</A><BR>";
-      exit;
-   }
-?>
-<?php render_page_start('Recipe Editor', 'Recipe Editor', 'Edit Recipe'); ?>
-<section class="card">
-<p><a href="index.php">Back to Search Page</a></p>
-<script src="https://cdn.ckeditor.com/ckeditor5/41.4.2/classic/ckeditor.js"></script>
-<FORM NAME="form1" METHOD="POST">
-   <TABLE class="form-table">
-   <TR><TD>Name:           <TD><INPUT TYPE="TEXT" NAME="name"     VALUE="<?php echo $name?>" ID="name" SIZE=70>
-   <TR><TD>Category:       <TD><SELECT NAME="category"><?php print_category_options($category); ?></SELECT>
-   <TR><TD>Time:           <TD><INPUT TYPE="TEXT" NAME="time"     VALUE="<?php echo $time?>">
-   <TR><TD>Servings:       <TD><INPUT TYPE="TEXT" NAME="servings" VALUE="<?php echo $servings?>">
-   <TR><TD>Calories:       <TD><INPUT TYPE="TEXT" NAME="calories" VALUE="<?php echo $calories?>">
-   <TR><TD>Energy Density: <TD><INPUT TYPE="TEXT" NAME="ed"       VALUE="<?php echo $ed?>">
-   <TR><TD>Carbs           <TD><INPUT TYPE="TEXT" NAME="carbs"    VALUE="<?php echo $carbs?>">
-   <TR><TD>Fat:            <TD><INPUT TYPE="TEXT" NAME="fat"      VALUE="<?php echo $fat?>">
-   <TR><TD>Protein         <TD><INPUT TYPE="TEXT" NAME="protein"  VALUE="<?php echo $protein?>">
-   <TR><TD>Fiber:          <TD><INPUT TYPE="TEXT" NAME="fiber"    VALUE="<?php echo $fiber?>">
-</TABLE></p>
-<H3>Instructions:</H3>
-<?php
-   echo '<TEXTAREA NAME="instructions" ID="instructions" COLS="100" ROWS="20">' . htmlspecialchars($instructions) . '</TEXTAREA>';
-?><BR>
-<INPUT TYPE="HIDDEN" NAME="recipeid" VALUE="<?php echo $recipeid?>">
-<div class="inline-actions">
-<INPUT TYPE="SUBMIT" NAME="save" VALUE="Save">
-<label><input type="checkbox" name="deleteconfirm" value="1"> Confirm delete</label>
-<INPUT TYPE="SUBMIT" NAME="delete" VALUE="Delete">
-</div>
-</FORM><br>
-</section>
-<section class="card">
-<A HREF="editrecipeingredients.php?recipeid=<?php echo $recipeid;?>">Modify ingredients for this recipe</A>
-</section>
-<section class="card table-wrap">
-<?php
-if($recipeid)
-   list($total_oz, $total_cost, $count, $total_calories, $total_carbs, $total_fat, $total_protein, $total_fiber) = print_ingredients($recipeid, true, true, $idisplay);
-else
-   list($total_oz, $total_cost, $count, $total_calories, $total_carbs, $total_fat, $total_protein, $total_fiber) = array(0, 0, 0, 0, 0, 0, 0, 0);
-?><br><br>
-<?php
-   if($total_oz > 0)
-      $ed = round($total_calories / ($total_oz * 28.3495231), 2);
-   else
-      $ed = 0;
-
-   if($servings > 0)
-   {
-      $calories = round($total_calories / $servings, 1);
-      $carbs = round($total_carbs / $servings, 1);
-      $fat = round($total_fat / $servings, 1);
-      $protein = round($total_protein / $servings, 1);
-      $fiber = round($total_fiber / $servings, 1);
-   }
-   else
-   {
-      $calories = 0;
-      $carbs = 0;
-      $fat = 0;
-      $protein = 0;
-      $fiber = 0;
-   }
-?>
-<TABLE cellpadding=1 cellspacing=0 border=1>
-<TR><TH>Calories<TH>Energy Density<TH>Carbs<TH>Fat<TH>Protein<TH>Fiber
-<TR><TD><?php echo $calories?><TD><?php echo $ed?><TD><?php echo $carbs?><TD><?php echo $fat?><TD><?php echo $protein?><TD><?php echo $fiber?>
-</TABLE>
-</section>
-<script>
-if (window.ClassicEditor) {
-  ClassicEditor.create(document.querySelector('#instructions')).catch(function () {});
+function editor_lines_snapshot(array $rows): string
+{
+   // Only hash editable data, in ingredient order, using consistent scalar types.
+   return hash('sha256', serialize(array_map(static function ($row) {
+      return array_map(static fn($field) => (string) ($row[$field] ?? ''), ['name', 'amount', 'unit', 'comment']);
+   }, $rows)));
 }
-</script>
-<?php render_page_end(); ?>
+
+if ($recipeid) {
+   $stored = dbquery('SELECT name, "time", category, servings, calories, energy_density, carbs, fat, protein, fiber, instructions FROM recipes WHERE id = ?', $dbh, [$recipeid])->fetch();
+}
+
+if ($recipeid === false || ($recipeid && !$stored)) {
+   http_response_code(404);
+   ui_start('Recipe not found', 'recipes');
+   echo '<h1>Recipe not found</h1><p><a href="index.php">Back to recipes</a></p>';
+   ui_end();
+   exit;
+}
+
+$editorUrl = 'editrecipe.php' . ($recipeid ? '?recipeid=' . $recipeid : '');
+if (isset($_POST['save'])) {
+   $params = [];
+   foreach ($recipeFields as $field => $label) {
+      $value = $_POST[$field === 'energy_density' ? 'ed' : $field] ?? '';
+      $recipe[$field] = is_string($value) ? $value : '';
+      if (!is_string($value)) {
+         $error = "Enter a valid value for $label.";
+      } elseif ($field === 'name' && trim($value) === '') {
+         $error = 'Enter a recipe name.';
+      } elseif ($field !== 'name' && $field !== 'instructions') {
+         $value = trim($value) === '' ? 0 : $value;
+         if (!is_numeric($value))
+            $error = "Enter a number for $label.";
+      }
+      $params[] = $value;
+   }
+   if ($editingLines) {
+      $draftRows = is_array($_POST['lines'] ?? []) ? ($_POST['lines'] ?? []) : [];
+      $snapshot = is_string($_POST['lines_snapshot'] ?? null) ? $_POST['lines_snapshot'] : '';
+      if ($incompletePost)
+         $error = 'Not all ingredient fields were received. Nothing was saved. Reopen the editor and use this partial draft as a reference.';
+      elseif (!is_array($_POST['lines'] ?? []))
+         $error = 'Invalid ingredient rows. Nothing was saved.';
+   }
+   if ($error === '') {
+      try {
+         $dbh->beginTransaction();
+         if ($recipeid) {
+            // Serialize saves and lock the current ingredient list before comparing a draft.
+            $lock = $dbh->prepare('SELECT id FROM recipes WHERE id = ? FOR UPDATE');
+            $lock->execute([$recipeid]);
+            if (!$lock->fetch()) {
+               $status = 409;
+               throw new InvalidArgumentException('This recipe was deleted while you were editing. Nothing was saved.');
+            }
+            if ($editingLines) {
+               $lock = $dbh->prepare('SELECT ingredient FROM recipe_ingredients WHERE recipe = ? FOR UPDATE');
+               $lock->execute([$recipeid]);
+               $lock->fetchAll();
+               if ($snapshot !== editor_lines_snapshot(recipe_lines($dbh, $recipeid))) {
+                  $status = 409;
+                  throw new InvalidArgumentException('The saved ingredient list changed while you were editing. Nothing was saved. Open the saved recipe in a new tab to compare it with this draft.');
+               }
+            }
+            $sql = 'UPDATE recipes SET name = ?, "time" = ?, category = ?, servings = ?, calories = ?, energy_density = ?, carbs = ?, fat = ?, protein = ?, fiber = ?, instructions = ? WHERE id = ?';
+            $params[] = $recipeid;
+         } else {
+            $sql = 'INSERT INTO recipes (name, "time", category, servings, calories, energy_density, carbs, fat, protein, fiber, instructions) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)';
+         }
+         $dbh->prepare($sql)->execute($params);
+         $savedId = $recipeid ?: (int) $dbh->lastInsertId();
+         if ($editingLines)
+            save_recipe_lines($dbh, $savedId, $draftRows);
+         $dbh->commit();
+         $_SESSION['recipe_editor_saved'] = $savedId;
+         header('Location: editrecipe.php?recipeid=' . $savedId, true, 303);
+         exit;
+      } catch (InvalidArgumentException $exception) {
+         if ($dbh->inTransaction())
+            $dbh->rollBack();
+         $error = $exception->getMessage();
+      } catch (PDOException $exception) {
+         if ($dbh->inTransaction())
+            $dbh->rollBack();
+         error_log('Could not save recipe: ' . $exception->getCode());
+         $duplicate = (int) ($exception->errorInfo[1] ?? 0) === 1062;
+         $status = $duplicate ? 409 : 503;
+         $error = $duplicate ? 'The recipe or ingredient name is already in use. Your draft was not saved.' : 'The recipe could not be saved. Your draft is still here; please try again.';
+      }
+   }
+   if ($status === 200)
+      $status = 422;
+} else {
+   if ($stored)
+      $recipe = $stored;
+   if (isset($_POST['delete'])) {
+      if (!$recipeid || ($_POST['deleteconfirm'] ?? '') !== '2') {
+         $status = 422;
+         $error = 'Confirm deletion before deleting a recipe.';
+      } else {
+         try {
+            $dbh->prepare('DELETE FROM recipes WHERE id = ?')->execute([$recipeid]);
+            header('Location: index.php?deleted=1', true, 303);
+            exit;
+         } catch (PDOException $exception) {
+            error_log('Could not delete recipe: ' . $exception->getCode());
+            $inUse = (int) ($exception->errorInfo[1] ?? 0) === 1451;
+            $status = $inUse ? 409 : 503;
+            $error = $inUse ? 'This recipe is still in use. Remove its links before deleting it.' : 'The recipe could not be deleted. Please try again.';
+         }
+      }
+   }
+}
+
+$saved = ($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && $recipeid && ($_SESSION['recipe_editor_saved'] ?? null) === $recipeid;
+if ($saved)
+   unset($_SESSION['recipe_editor_saved']);
+$savedRows = $recipeid ? recipe_lines($dbh, $recipeid) : [];
+if ($recipeid && !$editingLines) {
+   $draftRows = $savedRows;
+   $snapshot = editor_lines_snapshot($draftRows);
+}
+$unitData = dbquery('SELECT id, sname, multiplier, in_cup FROM units ORDER BY id', $dbh)->fetchAll();
+$units = array_column($unitData, 'sname', 'id');
+$ingredientData = dbquery('SELECT name, "size", units, recipe, serving_size, calories, carbs, fat, protein, fiber, ounces_cup FROM ingredients ORDER BY name, id', $dbh)->fetchAll();
+$ingredientNames = array_column($ingredientData, 'name');
+$ingredientNamesFolded = array_map('strtolower', $ingredientNames);
+$scrollToIngredients = ($_POST['scrollto'] ?? $_GET['scrollto'] ?? '') === 'ingredient';
+$usdaAvailable = (bool) usda_api_key();
+
+function editor_ingredient_row($index, $row, $units, $nutritionFields, $ingredientNamesFolded, $usdaAvailable)
+{
+   $row = is_array($row) ? $row : [];
+   $prefix = "lines[$index]";
+   $value = static fn($key) => is_scalar($row[$key] ?? null) ? (string) $row[$key] : '';
+   $nutrition = is_array($row['nutrition'] ?? null) ? $row['nutrition'] : [];
+   $name = trim($value('name'));
+   $new = $name !== '' && !in_array(strtolower($name), $ingredientNamesFolded, true);
+   $unit = $value('unit');
+   ?>
+   <div class="ingredient-row" data-ingredient-row data-usda-editor>
+      <div class="ingredient-row-fields">
+         <label class="field">Ingredient
+             <input name="<?= $prefix ?>[name]" value="<?= h($value('name')) ?>" list="ingredient-options" autocomplete="off" data-ingredient-name data-usda-name>
+         </label>
+         <label class="field">Amount
+             <input name="<?= $prefix ?>[amount]" value="<?= h($value('amount')) ?>" placeholder="1/2" data-ingredient-amount>
+         </label>
+         <label class="field">Unit
+             <select name="<?= $prefix ?>[unit]" data-ingredient-unit>
+               <option value="">Select</option>
+               <?php if ($unit !== '' && !array_key_exists($unit, $units)) { ?>
+                  <option value="<?= h($unit) ?>" selected>Unknown unit</option>
+               <?php } ?>
+               <?php foreach ($units as $id => $label) { ?>
+                  <option value="<?= h($id) ?>"<?= (string) $id === $unit ? ' selected' : '' ?>><?= h($label) ?></option>
+               <?php } ?>
+            </select>
+         </label>
+         <label class="field">Note (optional)
+            <input name="<?= $prefix ?>[comment]" value="<?= h($value('comment')) ?>">
+         </label>
+         <button type="button" class="button" data-remove-ingredient hidden>Remove</button>
+      </div>
+      <p class="new-ingredient-note" data-new-ingredient aria-live="polite"><?= $new ? 'New name: added on Save if it is not already in your ingredients.' : '' ?></p>
+      <fieldset class="ingredient-nutrition" data-new-nutrition<?= $new ? '' : ' hidden disabled' ?>>
+          <legend>Nutrition per serving for this new ingredient (optional)</legend>
+          <p class="muted">Use the nutrition label per serving. Blank nutrients are saved as zero. For volume or count, include the weight per cup or item.</p>
+          <?php if ($usdaAvailable) { ?><div class="usda-lookup" data-usda></div><?php } ?>
+         <div class="grid">
+            <?php foreach ($nutritionFields as $field => $label) { ?>
+               <label class="field"><?= h($label) ?>
+                   <input name="<?= $prefix ?>[nutrition][<?= h($field) ?>]" value="<?= h(is_scalar($nutrition[$field] ?? null) ? $nutrition[$field] : '') ?>" inputmode="decimal" data-ingredient-nutrient="<?= h($field) ?>">
+               </label>
+            <?php } ?>
+         </div>
+      </fieldset>
+   </div>
+   <?php
+}
+
+http_response_code($status);
+$title = $recipeid ? 'Edit recipe' : 'New recipe';
+ui_start($title, 'recipes', 'recipe-editor.css');
+?>
+<div class="editor">
+   <div class="page-heading">
+      <h1><?= h($title) ?></h1>
+      <div class="actions">
+         <a href="#nutrition" class="button">Jump to nutrition</a>
+         <a href="index.php" class="button">Back to recipes</a>
+         <?php if ($recipeid) { ?>
+            <a href="showrecipe.php?recipeid=<?= h($recipeid) ?>" class="button">View recipe</a>
+         <?php } ?>
+      </div>
+   </div>
+   <?php if ($saved) { ?>
+      <p class="notice" role="status">Recipe saved. <a href="editrecipe.php">Add another recipe</a></p>
+   <?php } ?>
+   <?php if ($error !== '') { ?>
+      <p class="error" role="alert"><?= h($error) ?><?php if ($incompletePost || ($status === 409 && isset($_POST['save']))) { ?>
+         <a href="<?= h($editorUrl) ?>" target="_blank" rel="noopener">Open editor (new tab)</a>
+      <?php } ?></p>
+   <?php } ?>
+   <form id="recipe-editor-form" method="post" action="<?= h($editorUrl) ?>">
+      <?= csrf_field() ?>
+      <input type="hidden" name="lines_present" value="1">
+      <input type="hidden" name="save" value="1">
+      <input type="hidden" name="recipeid" value="<?= h($recipeid) ?>">
+      <input type="hidden" name="lines_snapshot" value="<?= h($snapshot) ?>">
+      <section class="panel" aria-labelledby="recipe-basics-heading">
+         <h2 id="recipe-basics-heading">Recipe details</h2>
+         <div class="grid">
+            <label class="field">Name
+               <input name="name" id="name" value="<?= h($recipe['name']) ?>" required>
+            </label>
+            <label class="field">Category
+               <select name="category"><?php print_category_options($recipe['category']); ?></select>
+            </label>
+            <?php foreach (['servings', 'time'] as $field) { ?>
+               <label class="field"><?= h($recipeFields[$field]) ?>
+                  <input name="<?= h($field) ?>" value="<?= h($recipe[$field]) ?>" inputmode="decimal">
+               </label>
+            <?php } ?>
+         </div>
+      </section>
+
+      <section class="panel" id="ingredients" aria-labelledby="recipe-ingredients-heading"<?= $scrollToIngredients ? ' data-scroll-to-ingredients' : '' ?>>
+         <h2 id="recipe-ingredients-heading">Ingredients</h2>
+         <p class="muted">Choose a suggestion or type a new ingredient. Enter amounts such as 0.5, 1/2 or 1 1/2.</p>
+         <noscript><p class="muted">Enable JavaScript to add and remove ingredient rows or enter nutrition for a new ingredient.</p></noscript>
+         <datalist id="ingredient-options">
+            <?php foreach ($ingredientNames as $name) { ?>
+               <option value="<?= h($name) ?>"></option>
+            <?php } ?>
+         </datalist>
+         <div id="ingredient-rows">
+            <?php foreach (array_values($draftRows ?: [[]]) as $index => $row) {
+                editor_ingredient_row($index, $row, $units, $ingredientNutrition, $ingredientNamesFolded, $usdaAvailable);
+            } ?>
+         </div>
+         <template id="ingredient-row-template">
+             <?php editor_ingredient_row('__index__', [], $units, $ingredientNutrition, $ingredientNamesFolded, $usdaAvailable); ?>
+         </template>
+         <p id="ingredient-empty" class="muted" hidden>No ingredients in this draft.</p>
+         <button type="button" class="button" id="add-ingredient" hidden>Add ingredient</button>
+      </section>
+
+      <section class="panel" id="nutrition" aria-labelledby="recipe-nutrition-heading">
+         <h2 id="recipe-nutrition-heading">Nutrition per serving</h2>
+         <div class="recipe-nutrition-layout">
+            <div>
+               <h3>Recipe values</h3>
+               <div class="nutrition-pairs">
+                  <?php foreach ($nutritionFields as $field => $label) { ?>
+                     <label class="field"><?= h($label) ?>
+                        <input name="<?= $field === 'energy_density' ? 'ed' : h($field) ?>" value="<?= h($recipe[$field]) ?>" inputmode="decimal" data-recipe-nutrient="<?= h($field) ?>">
+                     </label>
+                  <?php } ?>
+               </div>
+            </div>
+            <div class="draft-estimates" id="draft-estimates" hidden>
+               <h3>Draft estimates</h3>
+               <dl class="nutrition-pairs calculated-nutrition">
+                  <?php foreach ($nutritionFields as $field => $label) { ?>
+                     <div><dt><?= h($label) ?></dt><dd data-draft-nutrient="<?= h($field) ?>">—</dd></div>
+                  <?php } ?>
+               </dl>
+               <p class="muted" id="draft-estimate-status"></p>
+               <button type="button" class="button" id="use-draft-estimates" aria-describedby="estimate-copy-help" disabled>Use estimates</button>
+            </div>
+         </div>
+         <p class="muted" id="estimate-copy-help">Estimates replace the recipe values only when you choose to use them. Save to keep the changes.</p>
+         <p id="use-calculated-status" role="status"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="recipe-instructions-heading">
+         <h2 id="recipe-instructions-heading">Instructions</h2>
+         <label for="instructions" id="instructions-label">Instructions (HTML)</label>
+         <textarea name="instructions" id="instructions" rows="10"><?= h($recipe['instructions']) ?></textarea>
+         <div id="instructions-toolbar" class="actions" role="group" aria-label="Text formatting" hidden>
+            <button type="button" class="button" data-command="bold">Bold</button>
+            <button type="button" class="button" data-command="italic">Italic</button>
+            <button type="button" class="button" data-command="insertUnorderedList">Bulleted list</button>
+            <button type="button" class="button" data-command="insertOrderedList">Numbered list</button>
+         </div>
+         <div id="instructions-editor" role="textbox" aria-label="Instructions" aria-multiline="true" contenteditable="true" hidden><?= recipe_instructions($recipe['instructions'] ?? '') ?></div>
+      </section>
+
+      <?php if (!$incompletePost) { ?><input type="hidden" name="lines_complete" value="1"><?php } ?>
+      <div class="actions save-recipe">
+         <button type="submit" class="button primary"<?= $incompletePost ? ' disabled' : '' ?>>Save recipe</button>
+         <a href="#ingredients">Ingredients</a>
+         <a href="#nutrition">Nutrition</a>
+      </div>
+   </form>
+
+   <?php if ($recipeid) { ?>
+      <section class="panel" id="saved-ingredient-totals" aria-labelledby="saved-nutrition-heading">
+         <h2 id="saved-nutrition-heading">Calculated nutrition per serving</h2>
+         <p class="muted">Based on saved ingredients and servings, not unsaved changes.</p>
+         <details>
+            <summary>Saved ingredient costs and total weight</summary>
+            <div class="table-wrap"><table>
+               <thead><tr><th>Ingredient</th><th>Cost</th><th>Note</th></tr></thead>
+               <tbody>
+               <?php [$ounces, , $count, $calories, $carbs, $fat, $protein, $fiber, $missing] = print_ingredient_rows($recipeid, false, false, 0, true, 0); ?>
+               </tbody>
+            </table></div>
+         </details>
+         <?php
+            $servings = (float) $stored['servings'];
+            $perServing = $servings > 0
+               ? [
+                  'calories' => round($calories / $servings, 1), 'energy_density' => $ounces > 0 ? round($calories / ($ounces * 28.3495231), 2) : null,
+                  'carbs' => round($carbs / $servings, 1), 'fat' => round($fat / $servings, 1),
+                  'protein' => round($protein / $servings, 1), 'fiber' => round($fiber / $servings, 1),
+               ] : [];
+         ?>
+         <?php if (!$count && !$missing) { ?>
+            <p>Save ingredients above to see their nutrition and weight.</p>
+         <?php } elseif (!$perServing) { ?>
+            <p>Save a serving count above to see estimates per serving.</p>
+         <?php } ?>
+         <?php if ($missing) { ?>
+            <p class="notice">Incomplete estimate. Check serving size and weight for <?= h(implode(', ', array_unique($missing))) ?>. These totals cannot be copied to the recipe.</p>
+         <?php } ?>
+          <dl class="nutrition-pairs calculated-nutrition">
+            <div><dt>Recipe weight</dt><dd><?= h(round($ounces, 1)) ?> oz</dd></div>
+            <?php if ($servings > 0) { ?>
+               <div><dt>Weight per serving</dt><dd><?= h(round($ounces * 28.3495231 / $servings, 1)) ?> g</dd></div>
+            <?php } ?>
+            <?php foreach ($nutritionFields as $field => $label) { ?>
+               <div><dt><?= h($label) ?></dt><dd<?php if (!$missing && $count && isset($perServing[$field])) { ?> data-calculated-nutrient="<?= h($field) ?>"<?php } ?>><?= h($count && !$missing ? ($perServing[$field] ?? '—') : '—') ?></dd></div>
+            <?php } ?>
+         </dl>
+         <?php if ($perServing && $count && !$missing) { ?>
+             <button type="button" class="button" id="use-calculated-nutrition" aria-describedby="saved-estimate-status" hidden>Use saved estimates</button>
+             <p class="muted" id="saved-estimate-status" hidden>Save changes to ingredients or servings before using these estimates.</p>
+         <?php } ?>
+      </section>
+      <details class="panel">
+         <summary>Delete recipe</summary>
+         <form method="post" action="<?= h($editorUrl) ?>" id="recipe-delete-form">
+            <?= csrf_field() ?>
+            <input type="hidden" name="recipeid" value="<?= h($recipeid) ?>">
+            <p>Deleting permanently removes this recipe.</p>
+            <label class="actions"><input type="checkbox" name="deleteconfirm" value="2" required> Confirm permanent deletion</label>
+            <button type="submit" name="delete" value="1" class="button danger">Delete recipe</button>
+         </form>
+      </details>
+   <?php } ?>
+</div>
+<script type="application/json" id="recipe-estimate-data"><?= json_encode([
+   'ingredients' => $ingredientData, 'units' => $unitData, 'savedRows' => $savedRows,
+   'savedServings' => $stored['servings'] ?? null,
+], JSON_HEX_TAG | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR) ?></script>
+<script src="recipe-editor.js" defer></script>
+<?php if ($usdaAvailable) { ?><script src="usda.js" defer></script><?php } ?>
+<?php ui_end(); ?>

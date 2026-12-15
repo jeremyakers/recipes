@@ -1,50 +1,58 @@
-# recipes
+# Recipe book
 
-Legacy PHP recipe management app.
+A PHP and MySQL app for browsing recipes and ingredients. Search recipes by
+name, category or ingredient, see nutrition totals and instructions, or
+review ingredient prices. The home-network editors can update recipes, their
+ingredient lists, ingredient nutrition and prices.
 
-## What it does
+## Setup
 
-- Search recipes by name, category, and ingredient filters.
-- View recipe details, ingredient lists, nutrition data, and instructions.
-- Create and edit recipes and ingredients.
-- Generate a simple ingredient price report.
-- Connect to a MySQL database through the shared `mysqli` bootstrap in `header.inc`.
+1. Use PHP 8 or later with `pdo_mysql` and an existing MySQL `recipes` schema.
+2. Use environment variables or a private `config.local.php` based on
+   `config.local.example.php`. Never commit real credentials or API keys.
+3. Publish only the app's PHP files and CSS/JavaScript assets. Keep the
+   repository (especially `.git`), local configuration, examples, tests, CLI
+   tools and old ODBC sources out of web access. If the runtime needs a
+   `config.local.php` next to `header.php`, explicitly deny HTTP access to it
+   and restrict its filesystem permissions to the people and PHP process that
+   need it.
 
-## Project layout
+Without overrides, the app uses the MySQL `localhost` socket, the `recipes`
+database and passwordless `recipes_web` and `recipes_edit` accounts. Use a
+read-only account for browsing and reserve write privileges for the editor
+account. Editing is allowed only for `192.168.0.0/24` addresses as reported in
+`REMOTE_ADDR` by the web server. Behind a proxy, the web server must be set up
+to receive the real client address from a trusted proxy. The app does not use
+client-supplied forwarded headers to authorize edits. Editor submissions also
+require a token from the user's session.
 
-- `index.php` - main recipe search page
-- `showrecipe.php` - recipe details page
-- `layout.inc` - shared shell and styling for public-facing pages
-- `editrecipe.php` - recipe editor
-- `ingredients.php` - ingredient search page
-- `editingredient.php` - ingredient editor
-- `editrecipeingredients.php` - recipe ingredient editing flow
-- `pricereport.php` - ingredient cost update/report page
-- `header.inc` - shared session setup, database connection, and helper functions
-- `odbctest.php` - simple database connectivity smoke test
-- `listdsn.c`, `listtables.c` - legacy ODBC helper utilities kept for reference
+Nonempty values in `$db_config` take priority over environment variables.
+For each setting, the environment names below are tried left to right:
 
-## Runtime notes
+| Local key | Environment variables |
+| --- | --- |
+| `host` | `RECIPES_DB_HOST`, `DB_HOST`, `MYSQL_HOST` |
+| `port` | `RECIPES_DB_PORT`, `DB_PORT`, `MYSQL_PORT` |
+| `database` | `RECIPES_DB_NAME`, `DB_NAME`, `DB_DATABASE`, `MYSQL_DATABASE` |
+| `username` | `RECIPES_DB_USER`, `DB_USER`, `DB_USERNAME`, `MYSQL_USER` |
+| `password` | `RECIPES_DB_PASS`, `DB_PASS`, `DB_PASSWORD`, `MYSQL_PASSWORD` |
+| `editor_username` | `RECIPES_DB_EDITOR_USER` |
+| `editor_password` | `RECIPES_DB_EDITOR_PASS` |
 
-- The app now uses full `<?php` tags, so it does not depend on `short_open_tag`.
-- Database access is routed through `mysqli` in `header.inc`.
-- Database credentials can come from a local `config.local.php` file, with environment variables as a fallback.
-- `header.inc` can use `../mobile_device_detect.php` when present, but falls back cleanly if it is missing.
-- `editrecipe.php` enhances the recipe instructions textarea with CKEditor 5 when the editor script loads.
-- `editingredient.php` can use USDA FoodData Central for nutrition lookup when a local API key is configured.
-- `editrecipeingredients.php` now uses a native datalist ingredient picker instead of the old Scriptaculous autocomplete dependency.
+Editor-specific credentials override the shared username and password for
+writes. If no credentials are configured, the two accounts remain separate.
 
-## Local setup
+## USDA FoodData Central
 
-1. Run the app in an environment with PHP and the `mysqli` extension enabled.
-2. Copy `config.local.example.php` to `config.local.php` and fill in your real MySQL host, database, username, and password.
-3. If you prefer, you can still use `RECIPES_DB_HOST`, `RECIPES_DB_PORT`, `RECIPES_DB_NAME`, `RECIPES_DB_USER`, and `RECIPES_DB_PASS` instead of the local config file.
-4. Optionally place `mobile_device_detect.php` at `../mobile_device_detect.php`.
-5. Optionally add `usda_api_key` to `$app_config` in `config.local.php` if you want USDA nutrition lookup in the ingredient editor.
-6. Serve the directory with your PHP-capable web server.
+Set `$app_config['usda_api_key']` in the local configuration or set
+`RECIPES_USDA_API_KEY` (preferred) or `USDA_API_KEY` in the environment. There
+is no default key. With a key, the standalone `getdata.php` page and both the
+ingredient editor and recipe editor support USDA lookup. Nutrition can still
+be entered manually without a key.
 
-## Notes for future cleanup
+## Development checks
 
-- Input handling is currently inline and would benefit from validation and escaping improvements.
-- Database access still uses inline SQL and would benefit from prepared statements.
-- A modern setup guide and schema documentation still need to be added.
+- `php -l header.php` checks PHP syntax; lint any other changed PHP files too.
+- `php tests/usda.php` runs the USDA tests.
+- `php odbctest.php` runs a CLI-only read from `categories` using the
+  configured database. Run it only against a database intended for testing.

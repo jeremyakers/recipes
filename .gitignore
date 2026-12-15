@@ -7,3 +7,11 @@ listtables
 config.local.php
 .sisyphus/evidence/
 .sisyphus/__pycache__/
+/.codegraph-native
+/.env
+/.env.*
+*.sql
+*.sql.gz
+*.log
+/header.inc
+/layout.inc

@@ -1,365 +1,261 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.10"
+# dependencies = []
+# ///
+# ─── How to run ───
+# RECIPES_BASE_URL=https://YOUR-HOME-HOST/recipes python3 .sisyphus/smoke_baseline.py
 
-import json
 import os
 import re
-import subprocess
 import sys
-import time
-import urllib.parse
-import urllib.request
+from contextlib import ExitStack
+from dataclasses import dataclass, field
+from html.parser import HTMLParser
 from http.cookiejar import CookieJar
-from pathlib import Path
+from typing import Final
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode, urljoin, urlsplit
+from urllib.request import HTTPCookieProcessor, Request, build_opener
+from uuid import uuid4
 
 
-ROOT = Path(__file__).resolve().parent.parent
-EVIDENCE_DIR = ROOT / ".sisyphus" / "evidence"
-BASE_URL = os.environ.get("RECIPES_BASE_URL", "http://127.0.0.1:8000")
+class SmokeFailure(AssertionError):
+    """An HTTP or HTML check failed."""
 
 
-def run(command):
-    return subprocess.run(command, cwd=ROOT, text=True, capture_output=True, check=True)
+def require(condition: bool, label: str) -> None:
+    if not condition:
+        raise SmokeFailure(label)
 
 
-def db_query(sql):
-    result = run(["php", ".sisyphus/db_query.php", sql])
-    return json.loads(result.stdout)
+@dataclass(slots=True)  # noqa: MUTABLE_OK
+class Form:
+    """Collect the editor controls and available select choices."""
+
+    action: str
+    fields: dict[str, str] = field(default_factory=dict)
+    buttons: dict[str, str] = field(default_factory=dict)
+    choices: dict[str, list[str]] = field(default_factory=dict)
 
 
-def db_exec(sql):
-    run(["php", ".sisyphus/db_query.php", sql])
+class Forms(HTMLParser):
+    def __init__(self, body: str) -> None:
+        super().__init__()
+        self.forms: list[Form] = []
+        self.current: Form | None = None
+        self.select = ""
+        self.in_template = False
+        self.disabled_fieldsets: list[bool] = []
+        self.feed(body)
+        self.close()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
+        if tag == "template":
+            self.in_template = True
+        if self.in_template:
+            return
+        if tag == "form" and values.get("method") == "post":
+            self.current = Form(values.get("action") or "")
+            self.forms.append(self.current)
+        if tag == "fieldset":
+            self.disabled_fieldsets.append("disabled" in values)
+        if self.current is None or "disabled" in values or any(self.disabled_fieldsets):
+            return
+        name, value = values.get("name") or "", values.get("value") or ""
+        if tag == "input" and name and values.get("type") != "checkbox":
+            self.current.fields[name] = value
+        if tag == "button" and name and values.get("type") == "submit":
+            self.current.buttons[name] = value
+        if tag == "select":
+            self.select = name
+        if tag == "option" and self.select:
+            self.current.choices.setdefault(self.select, []).append(value)
+            if self.select not in self.current.fields or "selected" in values:
+                self.current.fields[self.select] = value
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "template":
+            self.in_template = False
+            return
+        if self.in_template:
+            return
+        if tag == "fieldset":
+            self.disabled_fieldsets.pop()
+        if tag == "select":
+            self.select = ""
+        if tag == "form":
+            self.current = None
 
 
-def opener():
-    return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
+@dataclass(frozen=True, slots=True)
+class Page:
+    status: int
+    url: str
+    body: str
+
+    def check(self, label: str, text: str, status: int = 200) -> None:
+        require(self.status == status, f"{label}: expected HTTP {status}, got {self.status} at {self.url}")
+        require(text in self.body, f"{label}: missing {text!r}")
+        print(f"PASS {label}", flush=True)
+
+    def form(self, submit: str) -> Form:
+        for form in Forms(self.body).forms:
+            if submit in form.buttons or submit in form.fields:
+                require(bool(form.fields.get("recipe_token")), f"{self.url}: missing CSRF token")
+                return form
+        raise SmokeFailure(f"{self.url}: missing {submit!r} form (HTTP {self.status})")
 
 
-def request(client, path, data=None):
-    url = BASE_URL + path
-    payload = None
-    if data is not None:
-        payload = urllib.parse.urlencode(data).encode("utf-8")
-    req = urllib.request.Request(url, data=payload)
-    with client.open(req) as response:
-        body = response.read().decode("utf-8", errors="replace")
-        return {"status": response.status, "url": response.geturl(), "body": body}
+class Site:
+    def __init__(self, base: str) -> None:
+        self.base = base.rstrip("/") + "/"
+        self.client = build_opener(HTTPCookieProcessor(CookieJar()))
 
+    def request(self, path: str, fields: dict[str, str] | None = None) -> Page:
+        url = urljoin(self.base, path)
+        payload = urlencode(fields).encode() if fields is not None else None
+        try:
+            response = self.client.open(Request(url, data=payload), timeout=20)
+        except HTTPError as error:
+            with error:
+                return Page(error.code, error.geturl(), error.read().decode(errors="replace"))
+        with response:
+            return Page(response.status, response.geturl(), response.read().decode(errors="replace"))
 
-def require_contains(text, needle, label):
-    if needle not in text:
-        raise AssertionError(f"{label}: missing '{needle}'")
+    def submit(self, page: Page, button: str, edits: dict[str, str]) -> Page:
+        form = page.form(button)
+        fields = form.fields | ({button: form.buttons[button]} if button in form.buttons else {})
+        return self.request(urljoin(page.url, form.action), fields | edits)
 
-
-def first_row(sql):
-    rows = db_query(sql)
-    if not rows:
-        raise AssertionError(f"No rows for query: {sql}")
-    return rows[0]
-
-
-def escape_sql(value):
-    return value.replace("\\", "\\\\").replace("'", "\\'")
-
-
-def main():
-    EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
-    report = {
-        "base_url": BASE_URL,
-        "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "checks": [],
-    }
-
-    lint_targets = [
-        "header.inc",
-        "index.php",
-        "ingredients.php",
-        "showrecipe.php",
-        "editrecipe.php",
-        "editingredient.php",
-        "editrecipeingredients.php",
-        "pricereport.php",
-        "server.php",
-        "getdata.php",
-        "odbctest.php",
-        ".sisyphus/db_query.php",
-    ]
-    lint_output = []
-    lint_ok = True
-    for target in lint_targets:
-        syntax = run(["php", "-l", target])
-        lint_output.append(syntax.stdout.strip())
-        lint_ok = lint_ok and ("No syntax errors detected" in syntax.stdout)
-    (EVIDENCE_DIR / "task-1-smoke-baseline-lint.txt").write_text(
-        "\n".join(lint_output) + "\n", encoding="utf-8"
-    )
-    report["checks"].append(
-        {"name": "php_lint_suite", "ok": lint_ok, "targets": lint_targets}
-    )
-
-    client = opener()
-
-    sample_recipe = first_row("SELECT id, name FROM recipes ORDER BY id LIMIT 1")
-    sample_ingredient = first_row(
-        "SELECT id, name FROM ingredients ORDER BY id LIMIT 1"
-    )
-    sample_category = first_row("SELECT id FROM categories ORDER BY id LIMIT 1")
-
-    recipe_name = f"Smoke Recipe {int(time.time())}"
-    ingredient_name = f"Smoke Ingredient {int(time.time())}"
-    recipe_id = None
-    ingredient_id = None
-
-    try:
-        index_page = request(client, "/index.php")
-        require_contains(index_page["body"], "Recipe Search", "index page")
-        report["checks"].append({"name": "index_page", "ok": True})
-
-        ingredients_page = request(client, "/ingredients.php")
-        require_contains(
-            ingredients_page["body"], "Ingredient Search", "ingredients page"
-        )
-        report["checks"].append({"name": "ingredients_page", "ok": True})
-
-        detail_page = request(client, f"/showrecipe.php?recipeid={sample_recipe['id']}")
-        require_contains(detail_page["body"], "Recipe Details for:", "showrecipe page")
-        require_contains(detail_page["body"], "Instructions", "showrecipe page")
-        report["checks"].append({"name": "showrecipe_page", "ok": True})
-
-        create_recipe = request(
-            client,
-            "/editrecipe.php",
-            {
-                "save": "Save",
-                "recipeid": "0",
-                "name": recipe_name,
-                "time": "15",
-                "category": str(sample_category["id"]),
-                "servings": "2",
-                "calories": "100",
-                "ed": "1.0",
-                "carbs": "10",
-                "fat": "2",
-                "protein": "5",
-                "fiber": "1",
-                "instructions": "<p>Smoke test instructions</p>",
-            },
-        )
-        require_contains(
-            create_recipe["body"], "Recipe saved successfully.", "create recipe"
-        )
-        recipe_id = first_row(
-            f"SELECT id FROM recipes WHERE name = '{escape_sql(recipe_name)}' ORDER BY id DESC LIMIT 1"
-        )["id"]
-        report["checks"].append(
-            {"name": "create_recipe", "ok": True, "recipe_id": recipe_id}
-        )
-
-        update_recipe = request(
-            client,
-            "/editrecipe.php",
-            {
-                "save": "Save",
-                "recipeid": str(recipe_id),
-                "name": recipe_name + " Updated",
-                "time": "20",
-                "category": str(sample_category["id"]),
-                "servings": "4",
-                "calories": "120",
-                "ed": "1.2",
-                "carbs": "11",
-                "fat": "3",
-                "protein": "6",
-                "fiber": "2",
-                "instructions": "<p>Updated smoke test instructions</p>",
-            },
-        )
-        require_contains(
-            update_recipe["body"], "Recipe saved successfully.", "update recipe"
-        )
-        report["checks"].append({"name": "update_recipe", "ok": True})
-
-        create_ingredient = request(
-            client,
-            "/editingredient.php",
-            {
-                "save": "Save",
-                "ingredientid": "0",
-                "name": ingredient_name,
-                "size": "8",
-                "unit": "2",
-                "cost": "4.25",
-                "units": "1",
-                "serving_size": "100",
-                "ounces_cup": "8",
-                "weight_select": "2",
-                "volume_select": "6",
-                "calories": "150",
-                "carbs": "12",
-                "fat": "7",
-                "protein": "3",
-                "fiber": "1",
-                "recipe": "0",
-            },
-        )
-        require_contains(
-            create_ingredient["body"],
-            "Ingredient saved successfully.",
-            "create ingredient",
-        )
-        ingredient_id = first_row(
-            f"SELECT id FROM ingredients WHERE name = '{escape_sql(ingredient_name)}' ORDER BY id DESC LIMIT 1"
-        )["id"]
-        report["checks"].append(
-            {"name": "create_ingredient", "ok": True, "ingredient_id": ingredient_id}
-        )
-
-        update_ingredient = request(
-            client,
-            "/editingredient.php",
-            {
-                "save": "Save",
-                "ingredientid": str(ingredient_id),
-                "name": ingredient_name + " Updated",
-                "size": "10",
-                "unit": "2",
-                "cost": "5.25",
-                "units": "1",
-                "serving_size": "100",
-                "ounces_cup": "8",
-                "weight_select": "2",
-                "volume_select": "6",
-                "calories": "175",
-                "carbs": "14",
-                "fat": "8",
-                "protein": "4",
-                "fiber": "2",
-                "recipe": "0",
-            },
-        )
-        require_contains(
-            update_ingredient["body"],
-            "Ingredient saved successfully.",
-            "update ingredient",
-        )
-        ingredient_name = ingredient_name + " Updated"
-        report["checks"].append({"name": "update_ingredient", "ok": True})
-
-        count_before = first_row(
-            f"SELECT COUNT(*) count FROM recipe_ingredients WHERE recipe = '{recipe_id}'"
-        )["count"]
-        add_ingredient = request(
-            client,
-            "/editrecipeingredients.php",
-            {
-                "addingredient": "Add Ingredient",
-                "recipeid": str(recipe_id),
-                "count": str(count_before),
-                "amount": "1",
-                "unit": "6",
-                "searchterm": ingredient_name,
-                "comment": "smoke comment",
-            },
-        )
-        require_contains(
-            add_ingredient["body"], ingredient_name, "add recipe ingredient"
-        )
-        require_contains(
-            add_ingredient["body"], "smoke comment", "add recipe ingredient comment"
-        )
-        report["checks"].append({"name": "add_recipe_ingredient", "ok": True})
-
-        remove_ingredient = request(
-            client,
-            "/editrecipeingredients.php",
-            {
-                "remingredient": "Remove",
-                "recipeid": str(recipe_id),
-                "ingredient": str(ingredient_id),
-                "scrollto": "ingredient",
-            },
-        )
-        require_contains(
-            remove_ingredient["body"],
-            "Recipe Ingredient Editor",
-            "remove recipe ingredient",
-        )
-        if "smoke comment" in remove_ingredient["body"]:
-            raise AssertionError(
-                "remove recipe ingredient: removed row comment still present after removal"
+    def delete(self, path: str, kind: str) -> None:
+        page = self.request(path)
+        if page.status != 404:
+            self.submit(page, "delete", {"deleteconfirm": "2"}).check(
+                f"delete_{kind}", f"{kind.capitalize()} deleted."
             )
-        report["checks"].append({"name": "remove_recipe_ingredient", "ok": True})
+        self.request(path).check(f"deleted_{kind}_not_found", f"{kind.capitalize()} not found", 404)
 
-        delete_recipe_fail = request(
-            client,
-            "/editrecipe.php",
-            {
-                "delete": "Delete",
-                "recipeid": str(recipe_id),
-            },
-        )
-        require_contains(
-            delete_recipe_fail["body"],
-            "You must select 'Yes'",
-            "recipe delete confirmation",
-        )
-        report["checks"].append({"name": "recipe_delete_confirmation", "ok": True})
 
-        delete_ingredient_fail = request(
-            client,
-            "/editingredient.php",
-            {
-                "delete": "Delete",
-                "ingredientid": str(ingredient_id),
-            },
-        )
-        require_contains(
-            delete_ingredient_fail["body"],
-            "You must select 'Yes'",
-            "ingredient delete confirmation",
-        )
-        report["checks"].append({"name": "ingredient_delete_confirmation", "ok": True})
+RECIPE: Final = "editrecipe.php"
+INGREDIENT: Final = "editingredient.php"
 
-        missing_recipe = request(client, "/editrecipeingredients.php")
-        require_contains(
-            missing_recipe["body"],
-            "You must select a recipe first.",
-            "missing recipe id",
+
+def editor_path(page: Page, kind: str, name: str) -> str:
+    fields = page.form("save").fields
+    item_id = fields.get(f"{kind}id", "")
+    require(item_id.isdecimal() and int(item_id) > 0 and fields.get("name") == name,
+            f"create_{kind}: could not identify created fixture {name!r}")
+    return f"edit{kind}.php?{kind}id={item_id}"
+
+
+def main() -> None:
+    base = os.environ.get("RECIPES_BASE_URL", "")
+    parsed = urlsplit(base)
+    require(parsed.scheme in {"http", "https"} and bool(parsed.hostname)
+            and not (parsed.query or parsed.fragment), "Set RECIPES_BASE_URL to the authorized home app URL")
+    site = Site(base)
+    index = site.request("index.php")
+    index.check("index_page", 'aria-label="Filter recipes"')
+    ingredients = site.request("ingredients.php")
+    ingredients.check("ingredients_page", 'aria-label="Filter ingredients"')
+    for page, pattern, label, text in (
+        (index, r'showrecipe\.php\?recipeid=\d+', "sample_recipe", 'id="recipe-instructions"'),
+        (ingredients, r'editingredient\.php\?ingredientid=\d+', "sample_ingredient", "Ingredient name"),
+    ):
+        link = re.search(r'href="(' + pattern + r')"', page.body)
+        if link:
+            site.request(link[1]).check(label, text)
+        else:
+            print(f"SKIP {label}: no sample link in browse results", flush=True)
+
+    missing = site.request("editrecipeingredients.php")
+    require(urlsplit(missing.url).path.endswith("/index.php"), "missing_recipe_guard: did not return to recipe list")
+    missing.check("missing_recipe_guard", "Recipe results")
+    new_recipe = site.request(RECIPE)
+    new_recipe.check("recipe_editor", "Save recipe")
+    new_ingredient = site.request(INGREDIENT)
+    new_ingredient.check("ingredient_editor", "Save ingredient")
+    suffix = uuid4().hex[:12]
+    recipe_name, ingredient_name = f"Smoke Recipe {suffix}", f"Smoke Ingredient {suffix}"
+    print(f"Temporary fixtures: {recipe_name}; {ingredient_name} (updates append ' Updated')", flush=True)
+    recipe_fields = {"name": recipe_name, "time": "15", "servings": "2", "calories": "100",
+                     "ed": "1", "carbs": "10", "fat": "2", "protein": "5", "fiber": "1",
+                     "instructions": "Smoke test instructions."}
+    ingredient_fields = {"name": ingredient_name, "size": "8", "cost": "4.25", "serving_size": "100",
+                         "calories": "150", "ounces_cup": "8", "carbs": "12", "fat": "7",
+                         "protein": "3", "fiber": "1"}
+    require(bool(new_recipe.form("save").fields.get("category")), "recipe editor: no category available")
+
+    with ExitStack() as cleanup:
+        ingredient = site.submit(new_ingredient, "save", ingredient_fields)
+        ingredient_path = editor_path(ingredient, "ingredient", ingredient_name)
+        cleanup.callback(site.delete, ingredient_path, "ingredient")
+        ingredient.check("create_ingredient", f"Saved {ingredient_name}.")
+        ingredient_name += " Updated"
+        ingredient = site.submit(site.request(ingredient_path), "save", ingredient_fields | {
+            "name": ingredient_name, "cost": "5.25", "calories": "175",
+        })
+        ingredient.check("update_ingredient", f"Saved {ingredient_name}.")
+        require(site.request(ingredient_path).form("save").fields.get("name") == ingredient_name,
+                "update_ingredient: saved name did not persist")
+
+        recipe = site.submit(new_recipe, "save", recipe_fields)
+        recipe_path = editor_path(recipe, "recipe", recipe_name)
+        cleanup.callback(site.delete, recipe_path, "recipe")
+        recipe.check("create_recipe", "Recipe saved.")
+        detail_path = recipe_path.replace("editrecipe.php", "showrecipe.php", 1)
+        site.request(detail_path).check("read_created_recipe", recipe_fields["instructions"])
+        recipe_name += " Updated"
+        recipe_fields |= {"name": recipe_name, "time": "20", "servings": "4",
+                          "instructions": "Updated smoke test instructions."}
+        recipe = site.submit(recipe, "save", recipe_fields)
+        recipe.check("update_recipe", "Recipe saved.")
+        site.request(detail_path).check("read_updated_recipe", f"<h1>{recipe_name}</h1>")
+
+        form = recipe.form("save")
+        unit = next((value for value in form.choices.get("lines[0][unit]", []) if value), "")
+        require(bool(unit), "recipe editor: no ingredient unit available")
+        row = {"lines[0][name]": ingredient_name, "lines[0][amount]": "1/2",
+               "lines[0][unit]": unit, "lines[0][comment]": "Smoke ingredient note"}
+        site.submit(recipe, "save", recipe_fields | row | {"lines[0][amount]": "0"}).check(
+            "invalid_ingredient_amount", "enter a positive amount", 422
         )
-        report["checks"].append({"name": "missing_recipe_guard", "ok": True})
+        require(row["lines[0][comment]"] not in site.request(detail_path).body,
+                "invalid_ingredient_amount: invalid row was persisted")
+        recipe = site.submit(recipe, "save", recipe_fields | row)
+        recipe.check("save_added_ingredient", "Recipe saved.")
+        detail = site.request(detail_path)
+        detail.check("add_recipe_ingredient", row["lines[0][comment]"])
+        require(ingredient_name in detail.body, "add_recipe_ingredient: missing ingredient name")
+        # The browser's Remove button leaves no controls for this row in the POST.
+        form = recipe.form("save")
+        fields = {name: value for name, value in form.fields.items() if not name.startswith("lines[")}
+        site.request(urljoin(recipe.url, form.action), fields | recipe_fields).check(
+            "save_removed_ingredient", "Recipe saved."
+        )
+        detail = site.request(detail_path)
+        require(detail.status == 200 and ingredient_name not in detail.body
+                and row["lines[0][comment]"] not in detail.body, "remove_recipe_ingredient: row still visible or detail unavailable")
+        print("PASS remove_recipe_ingredient", flush=True)
 
-    finally:
-        if recipe_id is not None:
-            request(
-                client,
-                "/editrecipe.php",
-                {
-                    "delete": "Delete",
-                    "recipeid": str(recipe_id),
-                    "deleteconfirm": "2",
-                },
-            )
-        if ingredient_id is not None:
-            request(
-                client,
-                "/editingredient.php",
-                {
-                    "delete": "Delete",
-                    "ingredientid": str(ingredient_id),
-                    "deleteconfirm": "2",
-                },
-            )
-
-    report["completed_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    report_path = EVIDENCE_DIR / "task-1-smoke-baseline.json"
-    report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps(report, indent=2))
+        recipe = site.request(recipe_path)
+        site.submit(recipe, "delete", {"recipe_token": ""}).check(
+            "csrf_rejected", "Please reload the editor and try again.", 403
+        )
+        site.submit(recipe, "delete", {}).check(
+            "recipe_delete_confirmation", "Confirm deletion before deleting a recipe.", 422
+        )
+        site.submit(site.request(ingredient_path), "delete", {}).check(
+            "ingredient_delete_confirmation", "Choose Yes to confirm deletion."
+        )
+        site.request(RECIPE + "?recipeid=invalid").check("invalid_recipe_id", "Recipe not found", 404)
 
 
 if __name__ == "__main__":
     try:
         main()
-    except Exception as exc:
-        error_path = EVIDENCE_DIR / "task-1-smoke-baseline-error.txt"
-        error_path.write_text(str(exc) + "\n", encoding="utf-8")
-        print(str(exc), file=sys.stderr)
+    except (SmokeFailure, URLError, TimeoutError, ValueError) as error:
+        print(f"FAIL {error}", file=sys.stderr)
         sys.exit(1)

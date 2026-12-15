@@ -1,0 +1,138 @@
+(function () {
+   const nutrients = {
+      serving_size: 'Serving size (g)', calories: 'Calories (kcal)', carbs: 'Carbs (g)',
+      fat: 'Fat (g)', protein: 'Protein (g)', fiber: 'Fiber (g)',
+   };
+   const states = new WeakMap();
+   const status = (widget, message) => { widget.querySelector('[data-usda-status]').textContent = message; };
+   const hasVolume = food => food.ounces_cup > 0;
+   const manualVolume = 'USDA did not provide a weight per cup. Enter it manually if needed.';
+
+   function mount(root) {
+      root.querySelectorAll('[data-usda]').forEach(widget => {
+         widget.innerHTML = `
+            <button class="button" type="button" data-usda-search>Search USDA FoodData Central</button>
+            <label class="field" data-usda-results hidden>Choose a USDA match
+               <select data-usda-choice></select>
+            </label>
+            <div data-usda-preview hidden>
+               <p class="muted" data-usda-details></p>
+               <button class="button" type="button" data-usda-copy>Copy nutrition to draft</button>
+            </div>
+            <p class="muted" role="status" data-usda-status></p>`;
+      });
+   }
+
+   mount(document);
+   const rowTemplate = document.getElementById('ingredient-row-template');
+   if (rowTemplate) mount(rowTemplate.content);
+
+   function clear(widget) {
+      widget.querySelector('[data-usda-results]').hidden = true;
+      widget.querySelector('[data-usda-choice]').replaceChildren();
+      widget.querySelector('[data-usda-preview]').hidden = true;
+      status(widget, '');
+      states.delete(widget);
+   }
+
+   async function lookup(widget, params, loadingMessage, render) {
+      const state = {};
+      states.set(widget, state);
+      status(widget, loadingMessage);
+      try {
+         const response = await fetch('getdata.php?' + new URLSearchParams({format: 'json', ...params}));
+         const result = await response.json();
+         if (states.get(widget) !== state || !widget.isConnected) return;
+         if (result.error) {
+            status(widget, result.error);
+            return;
+         }
+         if (!response.ok) throw new Error();
+         render(result, state);
+      } catch {
+         if (states.get(widget) === state && widget.isConnected)
+            status(widget, 'USDA lookup failed. Try again or enter nutrition manually.');
+      }
+   }
+
+   function search(widget, name) {
+      clear(widget);
+      if (!name.value.trim()) {
+         status(widget, 'Enter an ingredient name to search USDA.');
+         name.focus();
+         return;
+      }
+      lookup(widget, {query: name.value.trim()}, 'Searching USDA…', ({foods}) => {
+         if (!foods.length) {
+            status(widget, 'No USDA matches found. Try a different name or enter nutrition manually.');
+            return;
+         }
+         const choices = widget.querySelector('[data-usda-choice]');
+         choices.append(new Option('Select a match', ''));
+         for (const food of foods) {
+            const label = food.description + (food.brandOwner ? ' — ' + food.brandOwner : '');
+            choices.append(new Option(label, food.fdcId));
+         }
+         widget.querySelector('[data-usda-results]').hidden = false;
+         status(widget, 'Choose a match to review its nutrition before copying.');
+      });
+   }
+
+   function choose(widget, id) {
+      const preview = widget.querySelector('[data-usda-preview]');
+      preview.hidden = true;
+      if (!id) {
+         states.delete(widget);
+         status(widget, 'Choose a match to review its nutrition before copying.');
+         return;
+      }
+      lookup(widget, {fdc_id: id}, 'Loading USDA nutrition…', ({food}, state) => {
+         const values = Object.entries(nutrients).map(([key, label]) => `${label}: ${food[key] ?? 'not available'}`);
+         const volume = hasVolume(food) ? `Weight per cup: ${food.ounces_cup} oz.` : manualVolume;
+         preview.querySelector('[data-usda-details]').textContent =
+            `${food.description} — per serving: ${values.join('; ')}. ${volume}`;
+         state.food = food;
+         preview.hidden = false;
+         status(widget, 'Review the USDA values. Nothing has been copied yet.');
+      });
+   }
+
+   function copy(widget, editor, food) {
+      const factors = Array.from(editor.querySelectorAll('[data-usda-unit]'),
+         select => Number(select.selectedOptions[0]?.dataset.factor));
+      const factor = factors.reduce((product, next) => product * next, 1);
+      const volume = hasVolume(food) && factor > 0 ? food.ounces_cup / factor : null;
+      const changed = [];
+      for (const key of [...Object.keys(nutrients), 'ounces_cup']) {
+         const field = editor.querySelector(`[data-ingredient-nutrient="${key}"]`);
+         field.value = (key === 'ounces_cup' ? volume : food[key]) ?? '';
+         changed.push(field);
+      }
+      changed.forEach(field => field.dispatchEvent(new Event('input', {bubbles: true})));
+      const volumeNote = !hasVolume(food) ? `Conversion cleared. ${manualVolume}`
+         : volume === null ? 'Conversion cleared. Enter it manually for the selected units.' : '';
+      status(widget, ['Nutrition copied to the draft. Review it before saving.', volumeNote].filter(Boolean).join(' '));
+   }
+
+   document.addEventListener('click', event => {
+      const button = event.target.closest('[data-usda-search], [data-usda-copy]');
+      if (!button) return;
+      const widget = button.closest('[data-usda]');
+      const editor = widget.closest('[data-usda-editor]');
+      if (button.matches('[data-usda-search]')) {
+         search(widget, editor.querySelector('[data-usda-name]'));
+      } else {
+         const food = states.get(widget)?.food;
+         if (food && !button.matches(':disabled')) copy(widget, editor, food);
+      }
+   });
+
+   document.addEventListener('change', event => {
+      if (event.target.matches('[data-usda-choice]')) choose(event.target.closest('[data-usda]'), event.target.value);
+   });
+   document.addEventListener('input', event => {
+      if (!event.target.matches('[data-usda-name]')) return;
+      const widget = event.target.closest('[data-usda-editor]').querySelector('[data-usda]');
+      if (widget) clear(widget);
+   });
+}());

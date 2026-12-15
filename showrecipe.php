@@ -1,52 +1,72 @@
-<?php include "header.inc"; 
-include "layout.inc";
+<?php require __DIR__ . '/header.php';
 
-   $recipe = request_int('recipeid', 0, $_GET);
-   if(!$recipe)
-   {
-      echo "You must choose a valid recipe from <A HREF=\"index.php\">the index page</A><BR>";
-      exit;
-   }
-
-   $query = "SELECT recipes.id, category category_id, categories.name category_name, recipes.name recipe_name, `time`, servings, calories, energy_density, carbs, fat, protein, fiber, instructions FROM recipes INNER JOIN categories ON recipes.category = categories.id WHERE recipes.id = ?";
-   $result = dbquery_prepared($query, 'i', array($recipe), $dbh);
+   $recipe = filter_var($_GET['recipeid'] ?? null, FILTER_VALIDATE_INT, array('options' => array('min_range' => 1)));
+   $query = 'SELECT recipes.id, category category_id, categories.name category_name, recipes.name recipe_name, "time", servings, calories, energy_density, carbs, fat, protein, fiber, instructions FROM recipes INNER JOIN categories ON recipes.category = categories.id WHERE recipes.id = ?';
+   $result = $recipe === false ? false : dbquery($query, $dbh, array($recipe));
    if(!$result || !($row = db_fetch_array($result)))
    {
-      echo "No matching recipes found.";
+      ui_start('Recipe not found', 'recipes');
+      ?>
+      <div class="page-heading"><h1>Recipe not found</h1></div>
+      <section class="panel">
+         <p>Choose a recipe from the recipe list.</p>
+         <a class="button" href="index.php">Back to recipes</a>
+      </section>
+      <?php
+      ui_end();
       exit;
    }
 
-   $name = $row['recipe_name'];
-   $time = $row['time'];
-   $category = $row['category_id'];
-   $servings = $row['servings'];
-   $calories = $row['calories'];
-   $ed = $row['energy_density'];
-   $carbs = $row['carbs'];
-   $fat = $row['fat'];
-   $protein = $row['protein'];
-   $fiber = $row['fiber'];
-   $instructions = $row['instructions'];
+   $nutrition = [
+      'calories' => ['Calories', 'kcal'], 'carbs' => ['Carbs', 'g'], 'fat' => ['Fat', 'g'],
+      'protein' => ['Protein', 'g'], 'fiber' => ['Fiber', 'g']
+   ];
+   $has_nutrition = false;
+   foreach(array_keys($nutrition) as $key)
+      $has_nutrition = $has_nutrition || (float) $row[$key] != 0;
+   $display = filter_var($_POST['idisplay'] ?? null, FILTER_VALIDATE_INT, array('options' => array('min_range' => 0, 'max_range' => 4)));
+   $display = $display === false ? 3 : $display;
+   ui_start($row['recipe_name'], 'recipes', 'browse.css');
 ?>
-
-<?php render_page_start('Recipe Details for: ' . $name, $name, 'Recipe Detail'); ?>
-<section class="card">
-<TABLE class="form-table">
-<TR><TD>Time (minutes):<TD><?php echo h($time); ?>
-<TR><TD>Servings:<TD><?php echo h($servings); ?>
-<TR><TD>Calories:<TD><?php echo h($calories); ?>
-<TR><TD>Energy density:<TD><?php echo h($ed); ?>
-<TR><TD>Carbs:<TD><?php echo h($carbs); ?>
-<TR><TD>Fat:<TD><?php echo h($fat); ?>
-<TR><TD>Protein:<TD><?php echo h($protein); ?>
-<TR><TD>Fiber:<TD><?php echo h($fiber); ?>
-</TABLE>
-<BR>
-<FORM ACTION="editrecipe.php" METHOD="POST"><INPUT TYPE="HIDDEN" NAME="recipeid" VALUE="<?php echo h($recipe)?>"><INPUT TYPE="SUBMIT" NAME="edit" VALUE="Edit this recipe"></FORM>
+<a class="browse-link" href="index.php">Back to recipes</a>
+<div class="page-heading">
+   <div>
+      <h1><?= h($row['recipe_name']) ?></h1>
+      <div class="browse-nutrition muted">
+         <span><?= h($row['category_name']) ?></span>
+         <?php if((float) $row['time'] > 0) { ?><span><?= h($row['time']) ?> min</span><?php } ?>
+         <?php if((float) $row['servings'] > 0) { ?><span>Servings: <?= h($row['servings']) ?></span><?php } ?>
+      </div>
+   </div>
+   <?php if($can_edit) { ?>
+      <a class="button primary" href="editrecipe.php?recipeid=<?= h($recipe) ?>">Edit recipe</a>
+   <?php } ?>
+</div>
+<section class="panel" aria-labelledby="recipe-nutrition">
+   <h2 id="recipe-nutrition">Nutrition per serving</h2>
+   <?php if($has_nutrition) { ?>
+      <dl class="browse-stats">
+         <?php foreach($nutrition as $key => [$label, $unit]) { ?>
+            <div><dt><?= h($label) ?></dt><dd><?= $row[$key] === null ? '—' : h($row[$key]) . ' ' . h($unit) ?></dd></div>
+         <?php } ?>
+         <div><dt>Energy density</dt><dd><?= $row['energy_density'] === null ? '—' : h($row['energy_density']) . ' kcal/g' ?></dd></div>
+      </dl>
+   <?php } else { ?>
+      <p class="muted">Nutrition not available.</p>
+   <?php } ?>
 </section>
-<section class="card table-wrap"><?php print_ingredients($recipe, false, true, 0); ?></section>
-<section class="card">
-<H3>Instructions</H3>
-<?php echo $instructions;?>
+<section class="panel" aria-labelledby="recipe-ingredients">
+   <h2 id="recipe-ingredients">Ingredients</h2>
+   <div class="table-wrap" tabindex="0" role="region" aria-label="Recipe ingredient table">
+      <?php print_ingredients($recipe, false, true, $display); ?>
+   </div>
 </section>
-<?php render_page_end(); ?>
+<section class="panel browse-instructions" aria-labelledby="recipe-instructions">
+   <h2 id="recipe-instructions">Instructions</h2>
+   <?php if(trim($row['instructions'] ?? '') === '') { ?>
+      <p class="muted">No instructions recorded.</p>
+   <?php } else { ?>
+      <div class="table-wrap"><?= recipe_instructions($row['instructions']) ?></div>
+   <?php } ?>
+</section>
+<?php ui_end(); ?>
