@@ -201,7 +201,7 @@ function editor_ingredient_row($index, $row, $units, $nutritionFields, $ingredie
              Amount unknown
           </label>
       </div>
-      <p class="new-ingredient-note" data-new-ingredient aria-live="polite"><?= $new ? 'New name: added on Save if it is not already in your ingredients.' : '' ?></p>
+      <p class="new-ingredient-note" data-new-ingredient aria-live="polite"><?= $name === '' ? '' : ($new ? 'New ingredient — saving this recipe will add it to your ingredient list.' : 'Existing ingredient — already in your ingredient list.') ?></p>
       <fieldset class="ingredient-nutrition" data-new-nutrition<?= $new ? '' : ' hidden disabled' ?>>
           <legend>Nutrition per serving for this new ingredient (optional)</legend>
           <p class="muted">Use the nutrition label per serving. Blank nutrients are saved as zero. For volume or count, include the weight per cup or item.</p>

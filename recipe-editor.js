@@ -18,7 +18,9 @@
       const isNew = name !== '' && !ingredientsByName.has(name.toLowerCase());
       const note = row.querySelector('[data-new-ingredient]');
       const fields = row.querySelector('[data-new-nutrition]');
-      const message = isNew ? 'New name: added on Save if it is not already in your ingredients.' : '';
+      const message = !name ? '' : isNew
+         ? 'New ingredient — saving this recipe will add it to your ingredient list.'
+         : 'Existing ingredient — already in your ingredient list.';
       if (note.textContent !== message) note.textContent = message;
       fields.hidden = fields.disabled = !isNew;
    }
