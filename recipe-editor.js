@@ -276,12 +276,18 @@
       const replace = document.getElementById('recipe-import-replace');
       const start = document.getElementById('recipe-import-start');
       const status = document.getElementById('recipe-import-status');
+      const duplicatePanel = document.getElementById('recipe-duplicates');
+      const duplicateMatches = document.getElementById('recipe-duplicate-matches');
+      const duplicateRename = document.getElementById('recipe-duplicate-rename');
+      const duplicateName = document.getElementById('recipe-duplicate-name');
       const form = source.form;
       const category = form.elements.category;
       const clean = value => typeof value === 'string' ? value.trim() : '';
       const nameKey = name => name.trim().replace(/\s+/g, ' ').toLowerCase();
       let categorySet = importPanel.dataset.hasRecipe === '1' || category.hasAttribute('data-category-set');
       const images = new Map();
+      let pendingImport = null;
+      let cancelHandoff = null;
       const uploadLimit = Number(importPanel.dataset.uploadLimit);
       const totalLimit = Number(document.getElementById('recipe-photos').dataset.photoTotal);
       let nextImage = 1;
@@ -293,6 +299,141 @@
          setCategory: value => { category.value = value; categorySet = true; },
          afterApply: () => { refreshEstimates(); refreshInstructionsButton(); },
       }) : null;
+
+      function invalidateDuplicates(notify = true) {
+         if (!pendingImport) return false;
+         cancelHandoff?.();
+         pendingImport = null;
+         if (duplicatePanel.contains(document.activeElement)) start.focus();
+         duplicatePanel.hidden = true;
+         duplicateMatches.replaceChildren();
+         if (notify) status.textContent = 'Import inputs changed. Import again to check for saved recipes.';
+         return true;
+      }
+
+      function duplicateTitleKey(name) {
+         return clean(name).replace(/['’]/g, '').replace(/&/g, ' and ')
+            .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+      }
+
+      function showDuplicates(recipe, matches, input, replaceMarkup) {
+         const exactNames = matches.filter(match => match.exact).map(match => duplicateTitleKey(match.name));
+         pendingImport = {recipe, input, images: Array.from(images.values(), image => image.file), replaceMarkup, exactNames};
+         duplicateRename.hidden = !exactNames.length;
+         const currentName = form.elements.name.value;
+         duplicateName.value = exactNames.includes(duplicateTitleKey(currentName)) ? '' : currentName;
+         duplicateName.setCustomValidity('');
+         for (const match of matches) {
+            const item = document.createElement('li');
+            const name = document.createElement('strong');
+            const details = document.createElement('span');
+            const button = document.createElement('button');
+            name.textContent = match.name;
+            details.textContent = ' — ' + [
+               match.category, `${match.servings} serving${match.servings === 1 ? '' : 's'}`,
+               match.exact ? 'Same title' : '',
+            ].filter(Boolean).join(' · ');
+            button.type = 'button';
+            button.className = 'button recipe-duplicate-review';
+            button.textContent = 'Review existing';
+            button.setAttribute('aria-label', `Review existing: ${match.name} (new tab)`);
+            button.addEventListener('click', () => openDuplicateReview(match.id));
+            item.append(name, details, button);
+            duplicateMatches.append(item);
+         }
+         duplicatePanel.hidden = false;
+         document.getElementById('recipe-duplicates-heading').focus();
+         status.textContent = 'No recipe details have been added. Choose how to continue.';
+      }
+
+      duplicateName?.addEventListener('input', () => duplicateName.setCustomValidity(''));
+      document.getElementById('recipe-duplicate-continue')?.addEventListener('click', () => {
+         if (!pendingImport) return;
+         const {recipe, replaceMarkup, exactNames} = pendingImport;
+         if (exactNames.length) {
+            const key = duplicateTitleKey(duplicateName.value);
+            if (!key || exactNames.includes(key)) {
+               duplicateName.setCustomValidity('Enter a different name for the new recipe.');
+               duplicateName.reportValidity();
+               return;
+            }
+            form.elements.name.value = duplicateName.value.trim();
+         }
+         invalidateDuplicates(false);
+         images.forEach(image => image.attach());
+         applyRecipe(recipe, true, replaceMarkup);
+      });
+
+      // The destination asks for the import once its editor is ready. The files
+      // travel only between these two same-origin windows, never in the URL.
+      const origin = window.location.origin;
+      const handoffTimeout = 15000;
+      function openDuplicateReview(id) {
+         if (!pendingImport) return;
+         const url = new URL('editrecipe.php', window.location.href);
+         url.search = new URLSearchParams({recipeid: id, review: '1', import_review: '1'});
+         url.hash = 'import';
+         const target = window.open(url, '_blank');
+         if (!target) {
+            status.textContent = 'The review tab was blocked. Allow pop-ups and choose Review existing again.';
+            return;
+         }
+         cancelHandoff?.();
+         const {recipe, input, images} = pendingImport;
+         function send(event) {
+            if (event.origin !== origin || event.source !== target ||
+                event.data?.type !== 'recipe-import-ready' || event.data.id !== String(id)) return;
+            cancelHandoff();
+            target.postMessage({type: 'recipe-import-result', id: String(id), recipe, input, images}, origin);
+            status.textContent = 'Review opened in a new tab. Your current draft is unchanged.';
+         }
+         const timer = window.setTimeout(() => {
+            cancelHandoff();
+            status.textContent = 'The review tab did not receive the import. Choose Review existing again to retry.';
+         }, handoffTimeout);
+         cancelHandoff = () => {
+            window.clearTimeout(timer);
+            window.removeEventListener('message', send);
+            cancelHandoff = null;
+         };
+         window.addEventListener('message', send);
+         status.textContent = 'Opening the review tab…';
+      }
+
+      if (review && mode.value === 'review' && window.opener &&
+          new URLSearchParams(window.location.search).get('import_review') === '1') {
+         document.addEventListener('DOMContentLoaded', () => {
+            const opener = window.opener;
+            const id = form.elements.recipeid.value;
+            const draft = review.snapshot();
+            function receive(event) {
+               if (event.origin !== origin || event.source !== opener ||
+                   event.data?.type !== 'recipe-import-result' || event.data.id !== id) return;
+               const data = event.data;
+               if (!Array.isArray(data.recipe?.lines) || typeof data.input !== 'string' ||
+                   !Array.isArray(data.images) || !data.images.every(image => image instanceof File)) return;
+               stop();
+               history.replaceState(null, '', `editrecipe.php?recipeid=${id}&review=1#import`);
+               text.value = data.input;
+               data.images.forEach(addImage);
+               setBusy(false);
+               review.show(data.recipe, Array.from(images.values()), data.input, draft);
+            }
+            function stop() {
+               window.clearTimeout(timer);
+               window.removeEventListener('message', receive);
+            }
+            const timer = window.setTimeout(() => {
+               stop();
+               setBusy(false);
+               status.textContent = 'No import was received. Retry from the original tab.';
+            }, handoffTimeout);
+            window.addEventListener('message', receive);
+            setBusy(true);
+            status.textContent = 'Waiting for the import from the original tab…';
+            opener.postMessage({type: 'recipe-import-ready', id}, origin);
+         }, {once: true});
+      }
 
       function instructionsText() {
          return (editor.hidden ? source.value : editor.innerText).trim();
@@ -317,8 +458,9 @@
       }
 
       category.addEventListener('change', () => { categorySet = true; });
-      mode.addEventListener('change', () => { review?.invalidate(); refreshMode(); });
-      text.addEventListener('input', () => review?.invalidate());
+      mode.addEventListener('change', () => { review?.invalidate(); invalidateDuplicates(); refreshMode(); });
+      text.addEventListener('input', () => { review?.invalidate(); invalidateDuplicates(); });
+      replace.addEventListener('change', () => invalidateDuplicates());
       [source, editor].forEach(field => field.addEventListener('input', refreshInstructionsButton));
       useInstructions.addEventListener('click', function () {
          const current = instructionsText();
@@ -327,6 +469,10 @@
          if (!pasted.includes(current)) {
             text.value = [pasted, current].filter(Boolean).join('\n\n');
             review?.invalidate();
+            if (invalidateDuplicates()) {
+               text.focus();
+               return;
+            }
          }
          status.textContent = 'Current instructions are included in the import text.';
          text.focus();
@@ -354,14 +500,15 @@
          preview.src = url;
          preview.alt = `Attached image ${number}`;
          pending.textContent = 'Not in draft';
-         pending.hidden = mode.value !== 'review';
+         const hold = mode.value === 'review';
+         pending.hidden = !hold;
          remove.type = 'button';
          remove.className = 'button';
          remove.disabled = true;
          remove.textContent = 'Remove';
          remove.setAttribute('aria-label', `Remove image ${number}`);
          remove.addEventListener('click', function () {
-            const invalidated = review?.invalidate();
+            const invalidated = review?.invalidate() || invalidateDuplicates();
             URL.revokeObjectURL(url);
             images.delete(remove);
             item.remove();
@@ -375,11 +522,12 @@
          item.append(preview, pending, remove);
          attachments.append(item);
          attachments.hidden = false;
-         if (mode.value !== 'review') image.attach();
+         if (!hold) image.attach();
       }
 
       async function attachImages(blobs) {
          const invalidated = review?.invalidate();
+         const duplicatesInvalidated = invalidateDuplicates();
          setBusy(true);
          status.textContent = 'Preparing images…';
          let failed = 0;
@@ -408,6 +556,7 @@
             failed ? `Could not read ${failed} image${failed === 1 ? '' : 's'}. Try JPG, PNG or a screenshot.` : '',
             limitReached ? 'Upload limit reached. Remove an image to add more.' : '',
             invalidated ? 'Run review again to see updated suggestions.' : '',
+            duplicatesInvalidated ? 'Import again to check for saved recipes.' : '',
          ].filter(Boolean).join(' ');
       }
 
@@ -446,8 +595,11 @@
          images.forEach(image => body.append('image[]', image.file));
          const reviewing = mode.value === 'review';
          review?.invalidate(false);
+         invalidateDuplicates(false);
          const draft = reviewing ? review.snapshot() : null;
          const whole = mode.value === 'whole';
+         const checkingDuplicates = whole && duplicatePanel;
+         if (checkingDuplicates) body.append('check_duplicates', '1');
          const replaceMarkup = whole && replace.checked ? instructionsMarkup() : null;
          replace.checked = false;
          setBusy(true);
@@ -459,6 +611,9 @@
                status.textContent = result.error;
             } else if (response.ok && Array.isArray(result?.recipe?.lines)) {
                if (reviewing) review.show(result.recipe, Array.from(images.values()), input, draft);
+               else if (checkingDuplicates && Array.isArray(result.matches) && result.matches.length) {
+                  showDuplicates(result.recipe, result.matches, input, replaceMarkup);
+               }
                else {
                   images.forEach(image => image.attach());
                   applyRecipe(result.recipe, whole, replaceMarkup);

@@ -293,6 +293,17 @@ ui_start($title, 'recipes', 'recipe-editor.css');
                      <button type="button" class="button" id="recipe-review-apply-all">Apply all to draft</button>
                   </div>
                </section>
+            <?php } else { ?>
+               <section id="recipe-duplicates" aria-labelledby="recipe-duplicates-heading" hidden>
+                  <h2 id="recipe-duplicates-heading" tabindex="-1">Possible duplicate recipes</h2>
+                  <p>Review a saved recipe in a new tab, or continue importing into this new draft.</p>
+                  <ul id="recipe-duplicate-matches"></ul>
+                  <label class="field" id="recipe-duplicate-rename" hidden>New recipe name
+                     <input type="text" id="recipe-duplicate-name">
+                     <small>Use a different name if you want to keep both recipes.</small>
+                  </label>
+                  <button type="button" class="button" id="recipe-duplicate-continue">Continue as new</button>
+               </section>
             <?php } ?>
          </div>
       </details>

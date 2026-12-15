@@ -1,6 +1,7 @@
 <?php
 require __DIR__ . '/header.php';
 require_once __DIR__ . '/recipe-extract.php';
+require_once __DIR__ . '/recipe-duplicates.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -51,7 +52,13 @@ $names = dbquery('SELECT name FROM ingredients ORDER BY name', $dbh)->fetchAll(P
 $categories = dbquery('SELECT name FROM categories ORDER BY name', $dbh)->fetchAll(PDO::FETCH_COLUMN);
 try {
    $recipe = extract_recipe($endpoint, $text, $images, $names, $categories);
-   echo json_encode(['recipe' => $recipe], JSON_THROW_ON_ERROR);
+   $response = ['recipe' => $recipe];
+   if (($_POST['check_duplicates'] ?? '') === '1' && trim($recipe['name'] ?? '') !== '') {
+      $saved = dbquery('SELECT r.id, r.name, r.servings, c.name AS category FROM recipes r
+         LEFT JOIN categories c ON c.id = r.category ORDER BY r.name', $dbh);
+      $response['matches'] = recipe_title_matches($recipe['name'], $saved);
+   }
+   echo json_encode($response, JSON_THROW_ON_ERROR);
 } catch (RuntimeException | JsonException $error) {
    import_error(502, 'The local model could not read this recipe. Try again later or use clearer text or an image.');
 }

@@ -69,6 +69,13 @@ model, not to an external AI service. Check the draft
 before saving, especially measurements and nutrition. Only **Save recipe**
 writes the recipe and any new ingredient names.
 
+When importing a whole recipe into **New recipe**, the editor compares the title
+read from the page with saved titles. It recognizes differences in punctuation,
+word order and small spelling errors. If a title matches, choose the saved
+recipe to review its changes without uploading the pictures again. If the
+source is a different recipe, continue as new and give it a distinct name.
+No match is applied automatically. An untitled page cannot be matched by name.
+
 For an existing recipe, compare the source with your current draft. Review
 missing ingredients and measurements, individual instruction changes, serving
 and nutrition differences, and the photos to keep. Choose individual suggestions
@@ -127,6 +134,7 @@ Source: U.S. Department of Agriculture, Agricultural Research Service.
 - `php -l header.php` checks PHP syntax; lint any other changed PHP files too.
 - `php tests/usda.php` runs the USDA tests.
 - `php tests/ingredient-match.php` checks model selections and fallback behavior.
+- `php tests/recipe-duplicates.php` checks title suggestions for new imports.
 - `python3 -m unittest discover -s tests -p 'test_*usda.py'` tests local
   search, nutrition data and replacement of the catalog with small fixtures.
 - `php odbctest.php` runs a CLI-only read from `categories` using the
