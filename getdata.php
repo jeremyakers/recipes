@@ -33,7 +33,25 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
    $response = ['error' => 'Enter a search term or a valid FoodData Central ID.'];
 } elseif ($fdcId !== '' || trim($query) !== '') {
    $key = usda_api_key();
-   if (!$key) {
+   if (usda_catalog_available()) {
+      try {
+         if ($fdcId !== '') {
+            $id = (int) $fdcId;
+            $entry = usda_catalog([], [$id])['foods'][$id] ?? null;
+            if ($entry && ($food = usda_food_details($entry)))
+               $response = ['food' => $food + ['fdcId' => $id], 'source' => 'local'];
+            else {
+               $status = 404;
+               $response = ['error' => 'This food is not in the current USDA release. Search again.'];
+            }
+         } else {
+            $response = ['foods' => usda_catalog([trim($query)])['results'][0], 'source' => 'local'];
+         }
+      } catch (RuntimeException $e) {
+         $status = 503;
+         $response = ['error' => 'The local USDA catalog is unavailable. Try again later or enter nutrition manually.'];
+      }
+   } elseif (!$key) {
       $status = 503;
       $response = ['error' => 'USDA lookup is not configured. Enter nutrition manually.'];
    } elseif ($fdcId !== '') {

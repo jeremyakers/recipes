@@ -62,7 +62,7 @@
          name.focus();
          return;
       }
-      lookup(widget, {query: name.value.trim()}, 'Searching USDA…', ({foods}) => {
+      lookup(widget, {query: name.value.trim()}, 'Searching USDA…', ({foods, source}, state) => {
          if (!foods.length) {
             status(widget, 'No USDA matches found. Try a different name or enter nutrition manually.');
             return;
@@ -75,7 +75,42 @@
          }
          widget.querySelector('[data-usda-results]').hidden = false;
          status(widget, 'Choose a match to review its nutrition before copying.');
+         if (source === 'local' && document.querySelector('[data-qwen-usda]'))
+            suggest(widget, name.value.trim(), choices, state);
       });
+   }
+
+   async function suggest(widget, name, choices, state) {
+      const row = widget.closest('[data-ingredient-row]');
+      const form = widget.closest('form');
+      const context = () => ({
+         name: row ? form.elements.name.value : '',
+         instructions: row ? document.getElementById('instructions-editor').innerText : '',
+         lines: [{name, amount: row?.querySelector('[data-ingredient-amount]').value || '',
+            unit: row?.querySelector('[data-ingredient-unit]').selectedOptions[0]?.text || '',
+            comment: row?.querySelector('[name$="[comment]"]').value || ''}],
+      });
+      const original = context();
+      const current = () => widget.isConnected && states.get(widget) === state && !choices.value;
+      status(widget, 'Qwen is comparing the results. You can also choose a match now.');
+      try {
+         const response = await fetch('matchingredients.php', {method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({...original, usdaOnly: true, recipe_token: form.elements.recipe_token.value})});
+         const match = (await response.json()).matches?.[0];
+         if (!current()) return;
+         if (JSON.stringify(context()) !== JSON.stringify(original) || !match) throw new Error();
+         const id = String(match.food?.fdcId);
+         if (match.status !== 'matched' || !Array.from(choices.options).some(item => item.value === id)) {
+            status(widget, (match.reason || 'No clear match.') + ' Choose a match manually.');
+            return;
+         }
+         choices.value = id;
+         previewFood(widget, match.food, state);
+         status(widget, 'Qwen suggested this USDA record. Check it before copying.');
+      } catch {
+         if (current()) status(widget, 'No automatic selection. Choose a USDA match to review.');
+      }
    }
 
    function choose(widget, id) {
@@ -87,14 +122,20 @@
          return;
       }
       lookup(widget, {fdc_id: id}, 'Loading USDA nutrition…', ({food}, state) => {
-         const values = Object.entries(nutrients).map(([key, label]) => `${label}: ${food[key] ?? 'not available'}`);
-         const volume = hasVolume(food) ? `Weight per cup: ${food.ounces_cup} oz.` : manualVolume;
-         preview.querySelector('[data-usda-details]').textContent =
-            `${food.description} — per serving: ${values.join('; ')}. ${volume}`;
-         state.food = food;
-         preview.hidden = false;
+         previewFood(widget, food, state);
          status(widget, 'Review the USDA values. Nothing has been copied yet.');
       });
+   }
+
+   function previewFood(widget, food, state) {
+      const preview = widget.querySelector('[data-usda-preview]');
+      const values = Object.entries(nutrients).map(([key, label]) =>
+         `${label}: ${food[key] == null ? 'not available' : Number(food[key].toPrecision(5))}`);
+      const volume = hasVolume(food) ? `Weight per cup: ${Number(food.ounces_cup.toFixed(3))} oz.` : manualVolume;
+      preview.querySelector('[data-usda-details]').textContent =
+         `${food.description} — per serving: ${values.join('; ')}. ${volume}`;
+      state.food = food;
+      preview.hidden = false;
    }
 
    function copy(widget, editor, food) {
@@ -105,7 +146,8 @@
       const changed = [];
       for (const key of [...Object.keys(nutrients), 'ounces_cup']) {
          const field = editor.querySelector(`[data-ingredient-nutrient="${key}"]`);
-         field.value = (key === 'ounces_cup' ? volume : food[key]) ?? '';
+         const value = key === 'ounces_cup' ? volume : food[key];
+         field.value = value == null ? '' : Number(value.toPrecision(5));
          changed.push(field);
       }
       changed.forEach(field => field.dispatchEvent(new Event('input', {bubbles: true})));

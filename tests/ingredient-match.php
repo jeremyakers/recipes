@@ -1,0 +1,131 @@
+<?php
+require __DIR__ . '/../ingredient-match.php';
+
+function expect_match($expected, $actual, string $label): void
+{
+   if ($expected !== $actual)
+      throw new RuntimeException($label . ': expected ' . var_export($expected, true) . ', got ' . var_export($actual, true));
+}
+
+function match_decision(int $row, string $status, ?string $existing = null, ?int $id = null): object
+{
+   return (object) ['row' => $row, 'status' => $status, 'existing' => $existing, 'fdcId' => $id,
+      'reason' => 'Fixture decision.'];
+}
+
+$draft = ingredient_match_input(json_decode('{"name":"Vegetable platter","instructions":"Serve with dips.",
+   "lines":[{"name":"red bell peppers","amount":"1","unit":"count","comment":""},
+            {"name":"celery","comment":"chopped"},{"name":"eggs","comment":"large"},
+            {"name":"White Bean Dip","comment":"see p. 89"},{"name":"herbs"},
+            {"name":"Lemon Dip"}]}'));
+$ingredients = ['Peppers, bell, green, raw', 'Celery, raw, stalk'];
+$recipes = ['Lemon Dip', 'White Bean Dip'];
+$green = ['fdcId' => 10, 'description' => 'Peppers, bell, green, raw', 'dataType' => 'Foundation'];
+$red = ['fdcId' => 11, 'description' => 'Peppers, bell, red, raw', 'dataType' => 'Foundation'];
+$celery = ['fdcId' => 20, 'description' => 'Celery, raw', 'dataType' => 'Foundation'];
+$egg = ['fdcId' => 30, 'description' => 'Egg, whole, raw', 'dataType' => 'SR Legacy'];
+$dip = ['fdcId' => 40, 'description' => 'LEMON DIP', 'dataType' => 'Branded', 'brandOwner' => 'Example'];
+$results = [[$green, $red], [$celery], [$egg], [], [], [$dip]];
+$eggDetails = $egg + [
+   'foodNutrients' => [['nutrient' => ['id' => 1003, 'unitName' => 'G'], 'amount' => 12.5]],
+   'foodPortions' => [
+      ['amount' => 1, 'portionDescription' => '1 cup', 'gramWeight' => 220],
+      ['amount' => 1, 'portionDescription' => '1 small egg', 'gramWeight' => 37],
+      ['amount' => 2, 'portionDescription' => '2 large eggs', 'gramWeight' => 100],
+   ],
+];
+$catalogCalls = [];
+$catalog = static function ($queries, $ids) use (&$catalogCalls, $results, $eggDetails) {
+   $catalogCalls[] = [$queries, $ids];
+   return $ids ? ['results' => [], 'foods' => [30 => $eggDetails]] : ['results' => $results, 'foods' => []];
+};
+$modelCalls = 0;
+$model = static function ($body) use (&$modelCalls, $ingredients, $recipes, $red) {
+   $modelCalls++;
+   $payload = json_decode($body['messages'][1]['content'], true);
+   expect_match([$ingredients[1]], $payload['lines'][1]['existingIngredients'], 'equivalent long catalog names offered for this row');
+   expect_match($recipes, $payload['lines'][3]['knownRecipes'], 'known recipes offered for reference');
+   expect_match($red, $payload['lines'][0]['usda'][1], 'raw USDA candidate offered with data type');
+   return [
+      match_decision(2, 'matched', null, 30),
+      match_decision(5, 'recipe'),
+      match_decision(1, 'existing', 'Celery, raw, stalk'),
+      match_decision(0, 'matched', null, 10), // Same food, wrong color.
+      match_decision(3, 'matched', null, 30), // Explicit recipe reference wins regardless of the model.
+      match_decision(4, 'matched', null, 20), // Offered on another row only.
+   ];
+};
+$matches = match_recipe_ingredients($draft, $ingredients, $recipes, $catalog, $model);
+expect_match(1, $modelCalls, 'one model call for the entire recipe');
+expect_match([[['red bell peppers', 'celery', 'eggs', '', 'herbs', 'Lemon Dip'], []], [[], [30]]],
+   $catalogCalls, 'one batch search and one batch for accepted details');
+expect_match(['review', 'existing', 'matched', 'recipe', 'review', 'recipe'], array_column($matches, 'status'),
+   'ordered rows with explicit reference, wrong color and cross-row ID rejected');
+expect_match('Celery, raw, stalk', $matches[1]['existing'], 'equivalent existing ingredient preserves catalog spelling');
+expect_match(['fdcId' => 11, 'description' => $red['description']], $matches[0]['choices'][1], 'raw choice for review');
+expect_match($dip['brandOwner'], $matches[5]['choices'][0]['brandOwner'], 'brand preserved in manual choices');
+expect_match(30, $matches[2]['food']['fdcId'], 'catalog food ID');
+expect_match(12.5, $matches[2]['food']['protein'], 'nutrition comes from catalog details');
+expect_match(null, $matches[2]['food']['fiber'], 'no invented fiber');
+expect_match(50 / 28.349523125, $matches[2]['food']['size'], 'explicit large egg portion converted to oz per egg');
+expect_match(null, $matches[3]['food'], 'no nutrition for a recipe reference');
+expect_match(null, $matches[5]['food'], 'no nutrition for a named dip');
+expect_match(null, ingredient_match_count_size($eggDetails, ['name' => 'eggs', 'comment' => '']),
+   'different count portion weights require a size, not a guess');
+expect_match(null, ingredient_match_count_size(['servingSize' => 40, 'servingSizeUnit' => 'g',
+   'foodPortions' => [['amount' => 1, 'portionDescription' => '1 cup', 'gramWeight' => 40]]],
+   ['name' => 'eggs', 'comment' => 'large']), 'a gram serving or cup is not a count portion');
+
+$single = ingredient_match_input(json_decode('{"name":"Celery","usdaOnly":true,"lines":[{"name":"Celery"}]}'));
+expect_match(['name' => 'Celery', 'amount' => '', 'unit' => '', 'comment' => ''], $single['lines'][0], 'name-only lookup');
+expect_match(null, ingredient_match_input(json_decode('{"name":"Celery","lines":{}}')), 'lines must be a list');
+$singleCatalog = static fn($queries, $ids) => ['results' => [[$celery]], 'foods' => [20 => $celery]];
+$matched = match_recipe_ingredients($single, $ingredients, $recipes, $singleCatalog, static function ($body) {
+   $payload = json_decode($body['messages'][1]['content'], true);
+   expect_match(true, $payload['usdaOnly'], 'manual USDA mode sent to model');
+   expect_match([], $payload['lines'][0]['existingIngredients'], 'manual mode does not offer existing ingredients');
+   return [match_decision(0, 'matched', null, 20)];
+})[0];
+expect_match('matched', $matched['status'], 'manual USDA match');
+expect_match(20, $matched['food']['fdcId'], 'manual USDA food identifier');
+expect_match('review', match_recipe_ingredients($single, $ingredients, $recipes, $singleCatalog,
+   static fn($body) => [match_decision(0, 'existing', 'Celery, raw, stalk')])[0]['status'],
+   'manual mode cannot return existing even if the model suggests it');
+
+$single['usdaOnly'] = false;
+foreach (['celery, raw, stalk', 'Celery made up by the model'] as $unoffered)
+   expect_match(null, match_recipe_ingredients($single, $ingredients, $recipes, $singleCatalog,
+      static fn($body) => [match_decision(0, 'existing', $unoffered)])[0]['existing'],
+      'existing result requires the exact offered name');
+expect_match('review', match_recipe_ingredients($single, $ingredients, $recipes, $singleCatalog,
+   static fn($body) => [match_decision(0, 'matched', null, 20), match_decision(0, 'unmatched')])[0]['status'],
+   'conflicting decisions for the same row require review');
+
+$unavailable = static function () { throw new RuntimeException('Internal service error.'); };
+$degraded = match_recipe_ingredients($single, $ingredients, $recipes, $singleCatalog, $unavailable)[0];
+expect_match('review', $degraded['status'], 'model outage leaves the row for review');
+expect_match(20, $degraded['choices'][0]['fdcId'], 'model outage keeps raw USDA choices');
+expect_match('review', match_recipe_ingredients($single, $ingredients, $recipes, $unavailable,
+   static fn($body) => [match_decision(0, 'unmatched')])[0]['status'], 'USDA outage is not a conclusive miss');
+$missingDetails = static fn($queries, $ids) => ['results' => $ids ? [] : [[$celery]], 'foods' => []];
+$degraded = match_recipe_ingredients($single, $ingredients, $recipes, $missingDetails,
+   static fn($body) => [match_decision(0, 'matched', null, 20)])[0];
+expect_match('review', $degraded['status'], 'missing details require review');
+expect_match(null, $degraded['food'], 'missing details never produce a food object');
+expect_match(20, $degraded['choices'][0]['fdcId'], 'missing details keep the USDA choice');
+
+$reply = static fn($finish, $content) => json_encode(['choices' => [[
+   'finish_reason' => $finish, 'message' => ['content' => json_encode($content)],
+]]]);
+expect_match('matched', ingredient_match_model_result($reply('stop',
+   ['matches' => [match_decision(0, 'matched', null, 20)]]))[0]->status, 'Qwen response envelope');
+foreach (['not JSON', $reply('length', ['matches' => []]), $reply('stop', ['matches' => (object) []])] as $invalid) {
+   try {
+      ingredient_match_model_result($invalid);
+   } catch (RuntimeException $error) {
+      continue;
+   }
+   throw new RuntimeException('An invalid Qwen response should not be used.');
+}
+
+echo "Ingredient matching fixture tests passed.\n";

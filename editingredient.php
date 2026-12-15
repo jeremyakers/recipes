@@ -131,7 +131,7 @@ if($ingredientid && !$deleted && !$saveFailed)
 }
 
 $title = $deleted ? 'Ingredient deleted' : ($ingredientid ? 'Edit ingredient' : 'New ingredient');
-$usdaAvailable = !$deleted && !$missing && usda_api_key();
+$usdaAvailable = !$deleted && !$missing && usda_available();
 ui_start($title, 'ingredients', 'ingredient.css');
 ?>
 <div class="editor ingredient-editor">

@@ -51,6 +51,8 @@ function recipe_import_endpoint()
    return app_config_value('recipe_import_endpoint', ['RECIPES_QWEN_ENDPOINT']);
 }
 
+require_once __DIR__ . '/usda-catalog.php';
+
 function recipe_db_settings($account)
 {
    $username = db_config_value('username', ['RECIPES_DB_USER', 'DB_USER', 'DB_USERNAME', 'MYSQL_USER'], $account);
@@ -85,7 +87,7 @@ function ui_start($title, $active, $extraCss = null)
       <?php endif ?>
       <?php if ($extraCss): ?><link rel="stylesheet" href="<?= h($extraCss) ?>"><?php endif ?>
    </head>
-   <body>
+   <body<?= in_array($extraCss, ['recipe-editor.css', 'ingredient.css'], true) && usda_catalog_available() && recipe_import_endpoint() ? ' data-qwen-usda' : '' ?>>
    <header class="masthead">
       <nav aria-label="Main">
          <a class="brand" href="index.php">

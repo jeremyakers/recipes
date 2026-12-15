@@ -13,5 +13,7 @@ $db_config = [
 
 $app_config = [
    'usda_api_key' => '',
+   // 'usda_database' => '/path/outside/webroot/foods.sqlite',
+   // 'usda_query_script' => '/path/outside/webroot/tools/query_usda.py',
    // 'recipe_import_endpoint' => 'http://your-local-model:8000/v1/chat/completions',
 ];
