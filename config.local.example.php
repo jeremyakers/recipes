@@ -13,4 +13,5 @@ $db_config = [
 
 $app_config = [
    'usda_api_key' => '',
+   // 'recipe_import_endpoint' => 'http://your-local-model:8000/v1/chat/completions',
 ];

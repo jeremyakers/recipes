@@ -2,12 +2,19 @@
 
 function recipe_lines($dbh, $recipeid)
 {
-   $query = $dbh->prepare('SELECT i.name, ri.amount, ri.unit, ri.comment
+   $query = $dbh->prepare('SELECT i.name, ri.amount, ri.unit, ri.comment, u.sname
       FROM recipe_ingredients AS ri JOIN ingredients AS i ON i.id = ri.ingredient
+      JOIN units AS u ON u.id = ri.unit
       WHERE ri.recipe = ? ORDER BY ri.pos, ri.ingredient');
    $query->execute([$recipeid]);
    $lines = [];
    while ($row = $query->fetch(PDO::FETCH_ASSOC)) {
+      // The legacy schema requires both columns. Zero count means explicitly unmeasured.
+      if ((float) $row['amount'] === 0.0 && $row['sname'] === 'count') {
+         $row['amount'] = $row['unit'] = '';
+         $row['unmeasured'] = '1';
+      }
+      unset($row['sname']);
       $lines[] = $row;
    }
    return $lines;
@@ -64,6 +71,13 @@ function recipe_line_rows($rows)
       if ($name === '') {
          throw new InvalidArgumentException("Ingredient line $line: enter an ingredient name.");
       }
+      if (($row['unmeasured'] ?? '') === '1' && $amount === '' && $unit === '') {
+         $lines[$line] = [
+            'name' => $name, 'amount' => 0, 'unit' => null, 'comment' => $comment,
+            'nutrition' => $nutrition,
+         ];
+         continue;
+      }
       $amount = recipe_line_amount($amount, $line);
       $unit = is_string($unit) || is_int($unit)
          ? filter_var($unit, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]])
@@ -110,7 +124,15 @@ function save_recipe_lines($dbh, $recipeid, $rows)
    }
 
    $findUnit = $dbh->prepare('SELECT id FROM units WHERE id = ?');
+   $countUnit = null;
    foreach ($lines as $line => $row) {
+      if ($row['unit'] === null) {
+         $countUnit ??= $dbh->query("SELECT id FROM units WHERE sname = 'count'")->fetchColumn();
+         if (!$countUnit)
+            throw new InvalidArgumentException("Ingredient line $line: this database has no count unit.");
+         $lines[$line]['unit'] = $countUnit;
+         continue;
+      }
       $findUnit->execute([$row['unit']]);
       if (!$findUnit->fetch(PDO::FETCH_ASSOC)) {
          throw new InvalidArgumentException("Ingredient line $line: choose a valid unit.");
