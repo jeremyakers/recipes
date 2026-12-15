@@ -76,6 +76,14 @@ recipe to review its changes without uploading the pictures again. If the
 source is a different recipe, continue as new and give it a distinct name.
 No match is applied automatically. An untitled page cannot be matched by name.
 
+For annotated cookbook pages, the importer asks the model to read the printed
+amounts separately from pencil notes. Check both against the page; handwriting
+can be misread. **Scale ingredients** lets you set the amount of one ingredient
+and preview proportional quantities for the others. Uncheck anything that should
+stay as written. This changes the draft only and does not rewrite servings,
+nutrition labels or instructions. For example, scaling from 1½ cups to 4 cups
+turns ½ teaspoon into 1⅓ teaspoons.
+
 For an existing recipe, compare the source with your current draft. Review
 missing ingredients and measurements, individual instruction changes, serving
 and nutrition differences, and the photos to keep. Choose individual suggestions

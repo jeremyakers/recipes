@@ -17,7 +17,7 @@
       function snapshot() {
          return JSON.stringify([
             editor.hidden ? source.value : editor.innerHTML,
-            Array.from(form.elements).filter(field => field.matches('input:not([type=file]), select, textarea'))
+            Array.from(form.elements).filter(field => !field.closest('#batch-scale') && field.matches('input:not([type=file]), select, textarea'))
                .map(field => [field.name, field.value, field.checked]),
          ]);
       }
@@ -146,7 +146,7 @@
       function ingredientChanges(lines) {
          const existing = new Map();
          for (const row of rows.children) {
-            const key = nameKey(row.querySelector('[data-ingredient-name]').value);
+            const key = window.recipeIngredientKey(row.querySelector('[data-ingredient-name]').value);
             if (!existing.has(key)) existing.set(key, []);
             existing.get(key).push(row);
          }
@@ -154,7 +154,7 @@
          const seen = new Set();
          for (const line of lines) {
             const name = clean(line?.name);
-            const key = nameKey(name);
+            const key = window.recipeIngredientKey(name);
             if (!key || seen.has(key)) continue;
             seen.add(key);
             const measure = importedMeasure(line);
@@ -172,7 +172,7 @@
             const unit = row.querySelector('[data-ingredient-unit]');
             const unknown = row.querySelector('[data-ingredient-unmeasured]');
             const current = amount.value.trim();
-            const sameAmount = ingredientAmount(current) === measure.number;
+            const sameAmount = Math.abs(ingredientAmount(current) - measure.number) < 0.000001;
             const sameUnit = unit.value === measure.unitId;
             if (sameAmount && sameUnit) continue;
             // Do not overwrite a partially entered measure to fill its other field.

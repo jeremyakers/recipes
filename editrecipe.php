@@ -280,6 +280,11 @@ ui_start($title, 'recipes', 'recipe-editor.css');
                <label><input type="checkbox" id="recipe-import-replace"> Replace existing instructions</label>
             </div>
             <p id="recipe-import-status" role="status">Review the draft before saving. Import does not save your recipe.</p>
+            <aside id="margin-notes" class="notice" hidden>
+               <strong>Handwritten amounts spotted</strong>
+               <p>The import uses the printed amounts. Check the pencil readings against your photo. To adjust a batch, use <a href="#batch-scale">Scale ingredients</a> below.</p>
+               <ul></ul>
+            </aside>
             <?php if ($recipeid) { ?>
                <section id="recipe-review" aria-labelledby="recipe-review-heading" hidden>
                   <h2 id="recipe-review-heading" tabindex="-1">Suggested changes</h2>
@@ -333,6 +338,21 @@ ui_start($title, 'recipes', 'recipe-editor.css');
 
       <section class="panel" id="ingredients" aria-labelledby="recipe-ingredients-heading"<?= $scrollToIngredients ? ' data-scroll-to-ingredients' : '' ?>>
           <h2 id="recipe-ingredients-heading">Ingredients</h2>
+          <details id="batch-scale" hidden>
+             <summary>Scale ingredients</summary>
+             <p class="muted">Choose one ingredient and set its new amount. Preview the same ratio for the other measured ingredients in your draft.</p>
+             <div class="actions">
+                <label class="field">Base ingredient<select id="batch-base"></select></label>
+                <label class="field">New amount<input id="batch-target" type="text" placeholder="e.g. 4 or 1 1/2"></label>
+                <button type="button" id="batch-preview">Preview amounts</button>
+             </div>
+             <p id="batch-status" role="status"></p>
+             <div id="batch-results" hidden>
+                <div id="batch-rows"></div>
+                <p class="muted">Only checked quantities change. Review servings, instructions and nutrition separately before saving.</p>
+                <button type="button" id="batch-apply">Apply checked amounts</button>
+             </div>
+          </details>
           <p class="muted">Choose a suggestion or type a new ingredient. Enter amounts such as 0.5, 1/2 or 1 1/2. Open Details for notes, unknown amounts, or nutrition.</p>
           <noscript><p class="muted">Enable JavaScript to add and remove ingredient rows or enter nutrition for a new ingredient.</p></noscript>
           <?php if ($matchingAvailable) { ?>
@@ -473,6 +493,8 @@ ui_start($title, 'recipes', 'recipe-editor.css');
    'ingredients' => $ingredientData, 'units' => $unitData, 'savedRows' => $savedRows,
    'savedServings' => $stored['servings'] ?? null,
 ], JSON_HEX_TAG | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR) ?></script>
+<script src="recipe-ingredient-key.js" defer></script>
+<script src="recipe-scale.js" defer></script>
 <?php if ($importAvailable && $recipeid) { ?>
 <script src="recipe-text-changes.js" defer></script>
 <script src="recipe-review.js" defer></script>

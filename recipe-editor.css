@@ -127,6 +127,13 @@
 }
 
 #recipe-duplicates h2 { margin: 0 0 8px; }
+#batch-scale { margin-bottom: 12px; }
+#batch-scale .actions { align-items: end; }
+#batch-scale .field { flex: 1 1 180px; max-width: 100%; }
+#batch-status:not(:empty) { margin-block: 12px; }
+#batch-rows label { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); }
+#batch-rows input { flex-shrink: 0; }
+#batch-results .muted { margin-top: 10px; }
 #recipe-duplicate-matches { padding-inline-start: 24px; }
 #recipe-duplicate-matches li + li { margin-top: 8px; }
 #recipe-duplicate-matches .button { margin-inline-start: 8px; }

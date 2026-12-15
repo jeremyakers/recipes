@@ -14,11 +14,12 @@ function extract_recipe(string $endpoint, string $text, array $images, array $in
    $properties = array_fill_keys(RECIPE_EXTRACT_FIELDS, $string);
    $properties['category']['enum'] = $categoryNames;
    $lineProperties = array_fill_keys(RECIPE_EXTRACT_LINE_FIELDS, $string);
+   $lineProperties['handwritten'] = $string;
    $lineProperties['unit']['enum'] = RECIPE_EXTRACT_UNITS;
    $properties['lines'] = ['type' => 'array', 'items' => [
       'type' => 'object',
       'properties' => $lineProperties,
-      'required' => RECIPE_EXTRACT_LINE_FIELDS,
+      'required' => array_keys($lineProperties),
       'additionalProperties' => false,
    ]];
 
@@ -29,14 +30,15 @@ Use the exact category name from the category list when it clearly fits; otherwi
 For each nutrition field separately (calories, carbs, fat, protein, fiber, ed), first check whether the source actually prints that field's value per serving. If not, output "" for that field. Never divide batch nutrition by servings, convert per-100-g nutrition, or estimate from ingredients. For example, if two servings have 400 calories in total and the source states 6 g protein per serving, output calories "" and protein "6", not calories "200". Use numeric strings without unit labels: kcal for calories, grams for carbs/fat/protein/fiber, kcal/g for ed.
 If there is a written ingredient list, use it as the authority for ingredients and read all of its columns. If there is no list, infer ingredients the directions explicitly call for, including dips, dressings, toppings and garnishes served with the dish. Do not include equipment or discarded cooking aids such as blanching water or an ice bath. Do not turn cut dimensions, cook times, or yields into ingredient quantities. Keep named dips and dressings as written with any page references in comment; leave amount and unit blank when unmeasured.
 Transcribe each source ingredient name with all variety, color, and other identity words included in the name, not in comment. Do not substitute another food, change named dips, or substitute a canned version. Move only size, count descriptors, and preparation to the comment. For example: "2 large red bell peppers" is name "red bell peppers", comment "large"; "1 pint cherry tomatoes" is name "cherry tomatoes"; "small white mushrooms, trimmed" is name "white mushrooms", comment "small, trimmed"; "peeled carrots" is name "carrots", comment "peeled"; "cauliflowerettes" is name "cauliflower", comment "florets".
-Keep amounts as written without scaling servings or rounding; write fractions with a slash. Map equivalent units to oz, g, tsp, tbs, cups, lbs, or count. Convert US pints to cups (1 US pint = 2 cups). If both pound weight and count are listed for produce, even if the weight is approximate or in parentheses, use the pound weight and put the original count in comment. For example "3 medium onions (about 2 pounds)" is amount "2", unit "lbs", comment "about 2 pounds; 3 medium onions". Otherwise use count for an explicitly numbered ingredient (e.g. 2 eggs). For an unsupported measure, leave unit blank and preserve the original measure in comment. Put nonnumeric directions such as "to taste" in comment, leaving amount and unit blank.
+Keep amounts as written without scaling servings or rounding; write fractions with a slash. Map equivalent units to oz, g, tsp, tbs, cups, lbs, or count. Convert US pints to cups (1 US pint = 2 cups). If both pound weight and count are listed for produce, even if the weight is approximate or in parentheses, use the pound weight and put the original count in comment. For example "3 medium onions (about 2 pounds)" is amount "2", unit "lbs", comment "about 2 pounds; 3 medium onions". Otherwise use count for an explicitly numbered ingredient without a measuring unit, including whole items such as "2 eggs" or "1 beaten egg": "1 beaten egg" is amount "1", unit "count", comment "beaten"; only an ingredient with no number at all leaves unit blank. For an unsupported measure, leave unit blank and preserve the original measure in comment. Put nonnumeric directions such as "to taste" in comment, leaving amount and unit blank.
+Photos may carry handwritten margin notes: quantities or fractions written in pen or pencil beside the ingredient lines, clearly distinguishable from the recipe's own text, or similar reader annotations in text. Margin quantities are annotations, not the recipe amounts: amount and unit keep only the recipe's printed body quantity, never a margin note, and never a blend, sum, doubling, or scaling of a body quantity with a margin note. Record each clear handwritten margin quantity in that line's handwritten field exactly as it is written (fractions with a slash), without converting, scaling, or merging it with the body quantity; leave handwritten empty for every line without a clear margin note. When a marking is faint, ambiguous, or only resembles a quantity, do not invent a number: leave handwritten empty. Read handwritten digits and small fractions carefully, stroke by stroke, examining the numerator and denominator separately before writing the quantity. A recipe that is itself handwritten, or recipe text without any annotations, has no margin notes: transcribe its quantities normally into amount and unit so it stays usable.
 PROMPT;
 
    $content = [['type' => 'text', 'text' => $text === '' ? 'Read the recipe from the supplied material.' : $text]];
    foreach ($images as $imageDataUrl) {
       if (!is_string($imageDataUrl) || !preg_match('~\Adata:image/[a-z0-9.+-]+;base64,~i', $imageDataUrl))
          throw new RuntimeException('Could not prepare the recipe image for extraction.');
-      $content[] = ['type' => 'image_url', 'image_url' => ['url' => $imageDataUrl]];
+      $content[] = ['type' => 'image_url', 'image_url' => ['url' => recipe_extract_image($imageDataUrl)]];
    }
    $body = json_encode([
       'model' => 'qwen3.8-flash-next-nvfp4-sglang',
@@ -93,6 +95,32 @@ PROMPT;
    return $result;
 }
 
+function recipe_extract_image(string $dataUrl): string
+{
+   // Small page photos hide handwritten margin digits; a larger copy lets the
+   // model read small fractions. Any decoding failure keeps the original image.
+   if (!preg_match('~\Adata:image/jpeg;base64,([A-Za-z0-9+/=]+)\z~', $dataUrl, $match)
+      || !function_exists('imagecreatefromstring') || !function_exists('imagescale'))
+      return $dataUrl;
+   $bytes = base64_decode($match[1], true);
+   $dimensions = $bytes === false ? false : @getimagesizefromstring($bytes);
+   if (!$dimensions || max($dimensions[0], $dimensions[1]) >= 1600)
+      return $dataUrl;
+   $source = @imagecreatefromstring($bytes);
+   if (!$source)
+      return $dataUrl;
+   $scale = min(2.5, 2500 / max($dimensions[0], $dimensions[1]));
+   $scaled = @imagescale($source, (int) round($dimensions[0] * $scale), (int) round($dimensions[1] * $scale), IMG_BICUBIC);
+   imagedestroy($source);
+   if ($scaled === false)
+      return $dataUrl;
+   ob_start();
+   imagejpeg($scaled, null, 92);
+   $enlarged = ob_get_clean();
+   imagedestroy($scaled);
+   return $enlarged === '' ? $dataUrl : 'data:image/jpeg;base64,' . base64_encode($enlarged);
+}
+
 function recipe_extract_name_key(string $name): string
 {
    $name = strtolower(str_replace('’', "'", trim($name)));
@@ -144,6 +172,7 @@ function recipe_extract_result(string $response, array $categories): array
             throw new RuntimeException($error);
          $line[$field] = trim($row->$field);
       }
+      $line['handwritten'] = is_string($row->handwritten ?? null) ? trim($row->handwritten) : '';
       if (!in_array($line['unit'], RECIPE_EXTRACT_UNITS, true))
          throw new RuntimeException($error);
       $result['lines'][] = $line;

@@ -5,9 +5,12 @@
    const empty = document.getElementById('ingredient-empty');
    const estimateData = JSON.parse(document.getElementById('recipe-estimate-data').textContent);
    const ingredientsByName = new Map();
+   const importedNames = new Map();
    estimateData.ingredients.forEach(ingredient => {
       const key = ingredient.name.toLowerCase();
       if (!ingredientsByName.has(key)) ingredientsByName.set(key, ingredient);
+      const alias = window.recipeIngredientKey(ingredient.name);
+      importedNames.set(alias, importedNames.has(alias) ? null : ingredient.name);
    });
    const units = new Map(estimateData.units.map(unit => [String(unit.id), unit]));
    const hiddenMeasures = new WeakMap();
@@ -262,6 +265,7 @@
       });
    }
 
+   window.setupRecipeScale(rows, ingredientAmount);
    const importPanel = document.getElementById('import');
    if (importPanel) setupImport();
 
@@ -299,6 +303,24 @@
          setCategory: value => { category.value = value; categorySet = true; },
          afterApply: () => { refreshEstimates(); refreshInstructionsButton(); },
       }) : null;
+
+      function showMarginNotes(lines) {
+         const panel = document.getElementById('margin-notes');
+         const list = panel.querySelector('ul');
+         list.replaceChildren();
+         for (const line of lines) {
+            if (!clean(line.handwritten)) continue;
+            const item = document.createElement('li');
+            item.textContent = `${line.name}: printed ${line.amount || 'unknown'} ${line.unit} · pencil ${line.handwritten}`;
+            list.append(item);
+         }
+         panel.hidden = !list.children.length;
+      }
+      text.addEventListener('input', () => showMarginNotes([]));
+
+      document.querySelector('#margin-notes a').addEventListener('click', () => {
+         document.getElementById('batch-scale').open = true;
+      });
 
       function invalidateDuplicates(notify = true) {
          if (!pendingImport) return false;
@@ -417,6 +439,7 @@
                text.value = data.input;
                data.images.forEach(addImage);
                setBusy(false);
+               showMarginNotes(data.recipe.lines);
                review.show(data.recipe, Array.from(images.values()), data.input, draft);
             }
             function stop() {
@@ -509,6 +532,7 @@
          remove.setAttribute('aria-label', `Remove image ${number}`);
          remove.addEventListener('click', function () {
             const invalidated = review?.invalidate() || invalidateDuplicates();
+            showMarginNotes([]);
             URL.revokeObjectURL(url);
             images.delete(remove);
             item.remove();
@@ -526,6 +550,7 @@
       }
 
       async function attachImages(blobs) {
+         showMarginNotes([]);
          const invalidated = review?.invalidate();
          const duplicatesInvalidated = invalidateDuplicates();
          setBusy(true);
@@ -590,6 +615,7 @@
             return;
          }
          const body = new FormData();
+         showMarginNotes([]);
          body.append('recipe_token', form.elements.recipe_token.value);
          body.append('text', input);
          images.forEach(image => body.append('image[]', image.file));
@@ -610,6 +636,7 @@
             if (typeof result?.error === 'string' && result.error) {
                status.textContent = result.error;
             } else if (response.ok && Array.isArray(result?.recipe?.lines)) {
+               showMarginNotes(result.recipe.lines);
                if (reviewing) review.show(result.recipe, Array.from(images.values()), input, draft);
                else if (checkingDuplicates && Array.isArray(result.matches) && result.matches.length) {
                   showDuplicates(result.recipe, result.matches, input, replaceMarkup);
@@ -646,7 +673,8 @@
       }
 
       function fillImportedRow(row, name, {amount, unitId, measured, comment}) {
-         row.querySelector('[data-ingredient-name]').value = name;
+         row.querySelector('[data-ingredient-name]').value = ingredientsByName.get(name.toLowerCase())?.name
+            || importedNames.get(window.recipeIngredientKey(name)) || name;
          row.querySelector('[data-ingredient-amount]').value = measured ? amount : '';
          row.querySelector('[data-ingredient-unit]').value = measured ? unitId : '';
          row.querySelector('[name$="[comment]"]').value = comment;
@@ -662,11 +690,11 @@
          let kept = 0;
          let instructionsReplaced = false;
          let unmatchedCategory = false;
-         const names = new Set(Array.from(rows.children, row => nameKey(row.querySelector('[data-ingredient-name]').value)));
+         const names = new Set(Array.from(rows.children, row => window.recipeIngredientKey(row.querySelector('[data-ingredient-name]').value)));
          let blankRow = blankIngredientRow();
          for (const line of recipe.lines) {
             const name = clean(line?.name);
-            const key = nameKey(name);
+            const key = window.recipeIngredientKey(name);
             if (!key) continue;
             if (names.has(key)) {
                duplicates++;
