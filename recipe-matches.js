@@ -52,7 +52,7 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
          return {label: 'Recipe reference', message: 'This may refer to a recipe, not a USDA food. No changes suggested.'};
       if (exact) {
          const warning = conversionWarning(item, exact, true);
-         return {label: warning ? 'Existing · check measure' : 'Existing', message: [
+         return {label: warning ? 'Existing · check measure' : 'Existing', needsReview: Boolean(warning), message: [
             'Already in your ingredient list. No changes suggested.', warning].filter(Boolean).join(' ')};
       }
       if (item.lookupMessage) return {label: 'Needs review', message: item.lookupMessage};
@@ -74,7 +74,7 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
          };
       }
       const food = item.choice ? item.food : match.food;
-      if (!food) return {label: match.status === 'review' ? 'Needs review' : 'No match',
+      if (!food) return {label: match.status === 'review' ? 'Needs review · uncertain food' : 'No match', needsReview: true,
          message: 'No nutrition selected. Choose a candidate if available, or edit the ingredient manually.'};
       const {values} = draft;
       const fills = {};
@@ -96,7 +96,10 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
       const servingWarning = serving > 0 && providedServing > 0 ? '' : 'Cannot scale nutrition without a valid serving size.';
       const missing = nutrients.filter(field => values[field] === '' && !(field in fills));
       const amounts = Object.entries(fills).map(([field, value]) => `${labels[field]}: ${displayNumber.format(value)}`);
+      const issue = weight || servingWarning || (missing.length ? 'Missing nutrition' : '');
       return {
+         label: issue ? `Needs review · ${issue}` : undefined,
+         needsReview: Boolean(issue) || Boolean(item.choice) || match.status !== 'matched',
          candidate: food.description,
          fills: amounts.length ? fills : null,
          message: [
@@ -219,6 +222,8 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
          refresh();
          if (apply(item)) summary.focus();
       });
+      const plan = proposal(item);
+      details.open = plan.needsReview ?? (!plan.label && !plan.confident);
       item.controls = {summary, badge, apply: button, choice, reason};
       details.append(summary, button);
       entry.append(details);

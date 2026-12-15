@@ -128,4 +128,34 @@ foreach (['not JSON', $reply('length', ['matches' => []]), $reply('stop', ['matc
    throw new RuntimeException('An invalid Qwen response should not be used.');
 }
 
+$raw = ['fdcId' => 41, 'description' => 'Cauliflower, raw', 'dataType' => 'Foundation'];
+$measured = ['fdcId' => 42, 'dataType' => 'SR Legacy'] + $raw;
+$other = ['fdcId' => 43, 'description' => 'Cauliflower, cooked', 'dataType' => 'SR Legacy'];
+$portion = ['foodPortions' => [['amount' => 1, 'modifier' => 'cup chopped', 'gramWeight' => 107]]];
+$catalog = static fn($queries, $ids) => [
+   'results' => [[$raw, $other, $measured]],
+   'foods' => array_intersect_key([41 => $raw, 42 => $measured + $portion, 43 => $other + $portion], array_flip($ids)),
+];
+foreach (['cups' => 42, 'tbs' => 42, 'tsp' => 42, 'g' => 41, 'count' => 41] as $unit => $expected) {
+   $single['lines'][0] = ['name' => 'cauliflower', 'amount' => '3', 'unit' => $unit, 'comment' => ''];
+   $result = match_recipe_ingredients($single, [], [], $catalog, static fn() => [match_decision(0, 'matched', null, 41)])[0];
+   expect_match($expected, $result['food']['fdcId'], "same raw food with usable measure for $unit");
+   if ($expected === 42)
+      expect_match(107.0, round($result['food']['ounces_cup'] * 28.349523125, 3), 'measured cup weight');
+}
+$stalks = ['foodPortions' => [
+   ['portionDescription' => '1 piece', 'gramWeight' => 4],
+   ['portionDescription' => '1 stalk', 'gramWeight' => 40],
+]];
+$line = ['name' => 'celery', 'comment' => 'stalks', 'unit' => 'count', 'amount' => '4'];
+expect_match(40 / 28.349523125, ingredient_match_count_size($stalks, $line), 'use stalk, not piece');
+$line['comment'] = 'large stalks';
+expect_match(null, ingredient_match_count_size($stalks, $line), 'no generic weight for explicitly large stalk');
+$sized = ['foodPortions' => [
+   ['modifier' => 'stalk, large (11"-12" long)', 'amount' => 1, 'gramWeight' => 64],
+   ['modifier' => 'stalk, small (5" long)', 'amount' => 1, 'gramWeight' => 17],
+]];
+expect_match(64 / 28.349523125, ingredient_match_count_size($sized, $line), 'large stalk');
+$line['comment'] = 'stalks';
+expect_match(null, ingredient_match_count_size($sized, $line), 'never guess between sizes');
 echo "Ingredient matching fixture tests passed.\n";

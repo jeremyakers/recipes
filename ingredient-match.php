@@ -219,10 +219,13 @@ function ingredient_match_decisions(array $draft, array $ingredients, array $res
 function ingredient_match_count_size(array $food, array $line): ?float
 {
    $name = trim(recipe_extract_name_key($line['name']));
-   $sizePattern = '~\b(extra[- ]+(?:small|large)|small|medium|large|jumbo)\b~i';
+   $sizes = 'extra[- ]+(?:small|large)|small|medium|large|jumbo';
+   $sizePattern = '~\b(' . $sizes . ')\b~i';
    preg_match($sizePattern, $line['comment'] . ' ' . $line['name'], $requested);
    $size = strtolower(str_replace('-', ' ', $requested[0] ?? ''));
    $name = trim(preg_replace($sizePattern, '', $name));
+   $piece = preg_match('~\b(stalk|clove|slice|sprig|leaf|head|stick|piece|floret)s?\b~i',
+      $line['comment'] . ' ' . $name, $part) ? strtolower($part[1]) : '';
    $weights = $sizedWeights = [];
    foreach ($food['foodPortions'] ?? [] as $portion) {
       $grams = usda_positive_number($portion['gramWeight'] ?? null);
@@ -232,11 +235,15 @@ function ingredient_match_count_size(array $food, array $line): ?float
       $modifier = (string) ($portion['modifier'] ?? '');
       $description = (string) ($portion['portionDescription'] ?? '');
       $unit = strtolower(trim($portion['measureUnit']['name'] ?? ''));
-      $count = in_array($unit, ['each', 'item', 'whole'], true) ? $amount : null;
+      $count = in_array($unit, $piece ? [$piece] : ['each', 'item', 'whole'], true) ? $amount : null;
       foreach ([$description, $modifier] as $text) {
          $text = trim(recipe_extract_name_key($text));
          $noun = $name === '' ? 'each|items?|whole' : 'each|items?|whole|' . preg_quote($name, '~');
-         if (preg_match('~^(?:(\d+(?:\.\d+)?)\s+)?(?:(?:extra[- ]+)?(?:small|medium|large|jumbo)\s+)?(?:whole\s+)?(?:'
+         if ($piece !== '') {
+            $noun = $piece . 's?';
+            $text = preg_replace('~^(' . $noun . '),\s*(' . $sizes . ')\b~i', '$2 $1', $text);
+         }
+         if (preg_match('~^(?:(\d+(?:\.\d+)?)\s+)?(?:(?:' . $sizes . ')\s+)?(?:whole\s+)?(?:'
              . $noun . ')(?:\s*\([^)]*\))?$~', $text, $measure)) {
             $count = isset($measure[1]) ? usda_positive_number($measure[1]) : $amount;
             break;
@@ -246,13 +253,20 @@ function ingredient_match_count_size(array $food, array $line): ?float
          continue;
       preg_match($sizePattern, $description . ' ' . $modifier, $label);
       $portionSize = strtolower(str_replace('-', ' ', $label[0] ?? ''));
-      if ($size === '' || $portionSize === '')
+      if ($size === '' || ($portionSize === '' && !$piece))
          $weights[] = $grams / $count;
-      elseif ($size === $portionSize)
+      elseif ($size !== '' && $size === $portionSize)
          $sizedWeights[] = $grams / $count;
    }
    $weights = $sizedWeights ?: $weights;
    return $weights && max($weights) - min($weights) < 0.01 ? $weights[0] / 28.349523125 : null;
+}
+
+function ingredient_match_measure(array $food, array $line): ?float
+{
+   return $line['unit'] === 'count'
+      ? ingredient_match_count_size($food, $line)
+      : (usda_food_details($food)['ounces_cup'] ?? null);
 }
 
 function match_recipe_ingredients(array $draft, array $ingredients, array $recipes, callable $catalog,
@@ -277,10 +291,30 @@ function match_recipe_ingredients(array $draft, array $ingredients, array $recip
    }
    $matches = ingredient_match_decisions($draft, $ingredients, $results, $decisions, $outage);
    $ids = [];
-   foreach ($matches as $match) {
+   $alternatives = [];
+   foreach ($matches as $index => $match) {
       $id = $match['food']['fdcId'] ?? null;
-      if ($id !== null && !isset($foods[$id]))
+      if ($id === null)
+         continue;
+      if (!isset($foods[$id]))
          $ids[$id] = $id;
+      $unit = $draft['lines'][$index]['unit'];
+      if (!in_array($unit, ['count', 'tbs'], true) && !usda_cup_multiplier($unit))
+         continue;
+      // Different generic USDA collections can describe exactly the same food.
+      // Never trade a different preparation or branded product for a cup weight.
+      $choices = array_column($match['choices'], null, 'fdcId');
+      $generic = ['Foundation', 'SR Legacy', 'Survey (FNDDS)'];
+      if (!in_array($choices[$id]['dataType'] ?? '', $generic, true))
+         continue;
+      foreach ($choices as $otherId => $choice) {
+         if ($otherId === $id || !in_array($choice['dataType'] ?? '', $generic, true)
+             || strcasecmp($choice['description'], $choices[$id]['description']) !== 0)
+            continue;
+         $alternatives[$index][] = $otherId;
+         if (!isset($foods[$otherId]))
+            $ids[$otherId] = $otherId;
+      }
    }
    if ($ids) {
       try {
@@ -295,12 +329,42 @@ function match_recipe_ingredients(array $draft, array $ingredients, array $recip
          continue;
       $raw = $foods[$id] ?? null;
       $details = is_array($raw) && ($raw['fdcId'] ?? $id) === $id ? usda_food_details($raw) : null;
+      $line = $draft['lines'][$index];
+      if ($details && isset($alternatives[$index]) && !ingredient_match_measure($raw, $line)) {
+         foreach ($alternatives[$index] ?? [] as $otherId) {
+            $candidate = $foods[$otherId] ?? null;
+            if (($candidate['fdcId'] ?? null) !== $otherId)
+               continue;
+            $measure = ingredient_match_measure($candidate, $line);
+            if (!$measure)
+               continue;
+            $id = $otherId;
+            $raw = $candidate;
+            $details = usda_food_details($raw);
+            $match['reason'] = 'Selected the equivalent USDA entry with a measured weight.';
+            break;
+         }
+      }
       if ($details === null) {
          $match['status'] = 'review';
          $match['food'] = null;
          $match['reason'] = 'USDA details could not be loaded. Choose a result or enter the details manually.';
       } else {
          $match['food'] = ['fdcId' => $id] + $details + ['size' => ingredient_match_count_size($raw, $draft['lines'][$index])];
+         if ($line['unit'] === 'count' && $match['food']['size']) {
+            $match['reason'] .= ' USDA weight: ' . round($match['food']['size'] * 28.349523125, 2) . ' g per item.';
+         } elseif (($line['unit'] === 'tbs' || usda_cup_multiplier($line['unit'])) && $details['ounces_cup']) {
+            $grams = $details['ounces_cup'] * 28.349523125;
+            $match['reason'] .= ' USDA weight: ' . round($grams, 2) . ' g per cup.';
+            foreach ($raw['foodPortions'] ?? [] as $portion) {
+               $label = trim($portion['portionDescription'] ?? '') ?: trim($portion['modifier'] ?? '');
+               $cups = usda_cup_measure($label, usda_positive_number($portion['amount'] ?? null))[0] ?? null;
+               if ($cups && abs($grams * $cups - ($portion['gramWeight'] ?? 0)) < 0.01) {
+                  $match['reason'] .= ' Portion: ' . $label . '.';
+                  break;
+               }
+            }
+         }
       }
    }
    unset($match);
