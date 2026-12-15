@@ -12,6 +12,7 @@
    const units = new Map(estimateData.units.map(unit => [String(unit.id), unit]));
    const hiddenMeasures = new WeakMap();
    let nextIndex = rows.children.length;
+   let refreshMatches;
 
    function updateIngredient(row) {
       const name = row.querySelector('[data-ingredient-name]').value.trim();
@@ -29,6 +30,24 @@
       row.querySelector('[data-remove-ingredient]').hidden = false;
       updateIngredient(row);
       updateMeasure(row);
+      updateSummary(row);
+   }
+
+   function updateSummary(row) {
+      const details = row.querySelector('summary');
+      const name = row.querySelector('[data-ingredient-name]').value.trim();
+      const summary = row.querySelector('[data-ingredient-summary]');
+      const extras = [];
+      const fields = row.querySelector('[data-new-nutrition]');
+      if (name) extras.push(fields.disabled ? 'Existing' : 'New');
+      if (!fields.disabled && Array.from(fields.querySelectorAll('[data-ingredient-nutrient]')).some(field => field.value !== ''))
+         extras.push('nutrition entered');
+      if (row.querySelector('[data-ingredient-unmeasured]').checked) extras.push('amount unknown');
+      if (row.querySelector('[data-ingredient-comment]').value.trim()) extras.push('note added');
+      const text = extras.length ? '— ' + extras.join(' · ') : '';
+      if (summary.textContent !== text) summary.textContent = text;
+      details.setAttribute('aria-label', (name ? `Details for ${name}` : 'Ingredient details') +
+         (extras.length ? `, ${extras.join(', ')}` : ''));
    }
 
    function updateMeasure(row) {
@@ -62,11 +81,15 @@
    });
    rows.addEventListener('change', function (event) {
       if (!event.target.matches('[data-ingredient-unmeasured]')) return;
-      updateMeasure(event.target.closest('[data-ingredient-row]'));
+      const row = event.target.closest('[data-ingredient-row]');
+      updateMeasure(row);
+      updateSummary(row);
       refreshEstimates();
    });
    rows.addEventListener('input', function (event) {
-      if (event.target.matches('[data-ingredient-name]')) updateIngredient(event.target.closest('[data-ingredient-row]'));
+      const row = event.target.closest('[data-ingredient-row]');
+      if (event.target.matches('[data-ingredient-name]')) updateIngredient(row);
+      if (event.target.matches('[data-ingredient-name], [data-ingredient-comment], [data-ingredient-nutrient]')) updateSummary(row);
       if (event.target.matches('[data-ingredient-name], [data-ingredient-amount], [data-ingredient-unit], [data-ingredient-nutrient]'))
          refreshEstimates();
    });
@@ -180,6 +203,7 @@
          : useDraft.disabled ? 'Missing nutrient values. Use 0 only when the label says zero.'
          : 'Based on the current ingredients and servings.';
       if (status !== draftStatus.textContent) draftStatus.textContent = status;
+      refreshMatches?.();
    }
 
    function copyEstimates(outputs, key) {
@@ -228,6 +252,13 @@
       editor.addEventListener('drop', function (event) { event.preventDefault(); });
       source.form.addEventListener('submit', function () {
          if (editor.innerHTML !== original) source.value = editor.innerHTML;
+      });
+   }
+
+   if (document.getElementById('match-ingredients')) {
+      refreshMatches = window.setupRecipeMatches({
+         rows, form: source.form, ingredientsByName, units, nutrients, decimal, ingredientAmount,
+         instructions: () => editor.hidden ? source.value : editor.innerText,
       });
    }
 

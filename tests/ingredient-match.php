@@ -62,7 +62,7 @@ expect_match([[['red bell peppers', 'celery', 'eggs', '', 'herbs', 'Lemon Dip'],
 expect_match(['review', 'existing', 'matched', 'recipe', 'review', 'recipe'], array_column($matches, 'status'),
    'ordered rows with explicit reference, wrong color and cross-row ID rejected');
 expect_match('Celery, raw, stalk', $matches[1]['existing'], 'equivalent existing ingredient preserves catalog spelling');
-expect_match(['fdcId' => 11, 'description' => $red['description']], $matches[0]['choices'][1], 'raw choice for review');
+expect_match($red, $matches[0]['choices'][1], 'choice includes its USDA collection for review');
 expect_match($dip['brandOwner'], $matches[5]['choices'][0]['brandOwner'], 'brand preserved in manual choices');
 expect_match(30, $matches[2]['food']['fdcId'], 'catalog food ID');
 expect_match(12.5, $matches[2]['food']['protein'], 'nutrition comes from catalog details');

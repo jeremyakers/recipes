@@ -159,8 +159,9 @@ $ingredientData = dbquery('SELECT name, "size", units, recipe, serving_size, cal
 $ingredientNames = array_column($ingredientData, 'name');
 $ingredientNamesFolded = array_map('strtolower', $ingredientNames);
 $scrollToIngredients = ($_POST['scrollto'] ?? $_GET['scrollto'] ?? '') === 'ingredient';
-$usdaAvailable = (bool) usda_api_key();
+$usdaAvailable = usda_available();
 $importAvailable = (bool) recipe_import_endpoint();
+$matchingAvailable = $importAvailable && usda_catalog_available();
 $reviewImport = $recipeid && ($_GET['review'] ?? '') === '1';
 
 function editor_ingredient_row($index, $row, $units, $nutritionFields, $ingredientNamesFolded, $usdaAvailable)
@@ -172,6 +173,12 @@ function editor_ingredient_row($index, $row, $units, $nutritionFields, $ingredie
    $name = trim($value('name'));
    $new = $name !== '' && !in_array(strtolower($name), $ingredientNamesFolded, true);
    $unit = $value('unit');
+   $summary = array_filter([
+      $name === '' ? '' : ($new ? 'New' : 'Existing'),
+      $new && array_filter($nutrition, static fn($field) => is_scalar($field) && (string) $field !== '') ? 'nutrition entered' : '',
+      $value('unmeasured') === '1' ? 'amount unknown' : '',
+      trim($value('comment')) !== '' ? 'note added' : '',
+   ]);
    ?>
    <div class="ingredient-row" data-ingredient-row data-usda-editor>
       <div class="ingredient-row-fields">
@@ -192,28 +199,33 @@ function editor_ingredient_row($index, $row, $units, $nutritionFields, $ingredie
                <?php } ?>
             </select>
          </label>
-         <label class="field">Note (optional)
-            <input name="<?= $prefix ?>[comment]" value="<?= h($value('comment')) ?>">
-         </label>
-          <button type="button" class="button" data-remove-ingredient hidden>Remove</button>
-          <label class="ingredient-unmeasured">
-             <input type="checkbox" name="<?= $prefix ?>[unmeasured]" value="1" data-ingredient-unmeasured<?= $value('unmeasured') === '1' ? ' checked' : '' ?>>
-             Amount unknown
-          </label>
-      </div>
-      <p class="new-ingredient-note" data-new-ingredient aria-live="polite"><?= $name === '' ? '' : ($new ? 'New ingredient — saving this recipe will add it to your ingredient list.' : 'Existing ingredient — already in your ingredient list.') ?></p>
-      <fieldset class="ingredient-nutrition" data-new-nutrition<?= $new ? '' : ' hidden disabled' ?>>
-          <legend>Nutrition per serving for this new ingredient (optional)</legend>
-          <p class="muted">Use the nutrition label per serving. Blank nutrients are saved as zero. For volume or count, include the weight per cup or item.</p>
-          <?php if ($usdaAvailable) { ?><div class="usda-lookup" data-usda></div><?php } ?>
-         <div class="grid">
-            <?php foreach ($nutritionFields as $field => $label) { ?>
-               <label class="field"><?= h($label) ?>
-                   <input name="<?= $prefix ?>[nutrition][<?= h($field) ?>]" value="<?= h(is_scalar($nutrition[$field] ?? null) ? $nutrition[$field] : '') ?>" inputmode="decimal" data-ingredient-nutrient="<?= h($field) ?>">
-               </label>
-            <?php } ?>
-         </div>
-      </fieldset>
+       </div>
+       <details class="ingredient-details">
+          <summary>Details <span class="muted" data-ingredient-summary><?= h($summary ? '— ' . implode(' · ', $summary) : '') ?></span></summary>
+          <div class="ingredient-extra-fields">
+             <label class="field">Note (optional)
+                <input name="<?= $prefix ?>[comment]" value="<?= h($value('comment')) ?>" data-ingredient-comment>
+             </label>
+              <label class="ingredient-unmeasured">
+                 <input type="checkbox" name="<?= $prefix ?>[unmeasured]" value="1" data-ingredient-unmeasured<?= $value('unmeasured') === '1' ? ' checked' : '' ?>>
+                 Amount unknown
+              </label>
+             <button type="button" class="button" data-remove-ingredient hidden>Remove</button>
+          </div>
+          <p class="new-ingredient-note" data-new-ingredient><?= $name === '' ? '' : ($new ? 'New ingredient — saving this recipe will add it to your ingredient list.' : 'Existing ingredient — already in your ingredient list.') ?></p>
+          <fieldset class="ingredient-nutrition" data-new-nutrition<?= $new ? '' : ' hidden disabled' ?>>
+              <legend>Nutrition per serving for this new ingredient (optional)</legend>
+              <p class="muted">Use the nutrition label per serving. Blank nutrients are saved as zero. For volume or count, include the weight per cup or item.</p>
+              <?php if ($usdaAvailable) { ?><div class="usda-lookup" data-usda></div><?php } ?>
+              <div class="grid">
+                 <?php foreach ($nutritionFields as $field => $label) { ?>
+                    <label class="field"><?= h($label) ?>
+                       <input name="<?= $prefix ?>[nutrition][<?= h($field) ?>]" value="<?= h(is_scalar($nutrition[$field] ?? null) ? $nutrition[$field] : '') ?>" inputmode="decimal" data-ingredient-nutrient="<?= h($field) ?>">
+                    </label>
+                 <?php } ?>
+              </div>
+          </fieldset>
+       </details>
    </div>
    <?php
 }
@@ -309,9 +321,19 @@ ui_start($title, 'recipes', 'recipe-editor.css');
       </section>
 
       <section class="panel" id="ingredients" aria-labelledby="recipe-ingredients-heading"<?= $scrollToIngredients ? ' data-scroll-to-ingredients' : '' ?>>
-         <h2 id="recipe-ingredients-heading">Ingredients</h2>
-          <p class="muted">Choose a suggestion or type a new ingredient. Enter amounts such as 0.5, 1/2 or 1 1/2. If you don’t know the measure, mark Amount unknown and leave Amount and Unit blank.</p>
-         <noscript><p class="muted">Enable JavaScript to add and remove ingredient rows or enter nutrition for a new ingredient.</p></noscript>
+          <h2 id="recipe-ingredients-heading">Ingredients</h2>
+          <p class="muted">Choose a suggestion or type a new ingredient. Enter amounts such as 0.5, 1/2 or 1 1/2. Open Details for notes, unknown amounts, or nutrition.</p>
+          <noscript><p class="muted">Enable JavaScript to add and remove ingredient rows or enter nutrition for a new ingredient.</p></noscript>
+          <?php if ($matchingAvailable) { ?>
+             <button type="button" class="button" id="match-ingredients" hidden>Match all ingredients</button>
+             <p id="ingredient-match-status" role="status"></p>
+             <section id="ingredient-match-review" aria-labelledby="ingredient-match-heading" hidden>
+                <h3 id="ingredient-match-heading" tabindex="-1">Ingredient matches</h3>
+                <p>Open a match to review details or apply it on its own. This updates your draft only.</p>
+                <button type="button" class="button" id="ingredient-match-apply-all">Apply all confident matches</button>
+                <ol id="ingredient-match-results"></ol>
+             </section>
+          <?php } ?>
          <datalist id="ingredient-options">
             <?php foreach ($ingredientNames as $name) { ?>
                <option value="<?= h($name) ?>"></option>
@@ -326,7 +348,7 @@ ui_start($title, 'recipes', 'recipe-editor.css');
              <?php editor_ingredient_row('__index__', [], $units, $ingredientNutrition, $ingredientNamesFolded, $usdaAvailable); ?>
          </template>
          <p id="ingredient-empty" class="muted" hidden>No ingredients in this draft.</p>
-         <button type="button" class="button" id="add-ingredient" hidden>Add ingredient</button>
+          <button type="button" class="button" id="add-ingredient" hidden>Add ingredient</button>
       </section>
 
       <section class="panel" id="nutrition" aria-labelledby="recipe-nutrition-heading">
@@ -444,6 +466,7 @@ ui_start($title, 'recipes', 'recipe-editor.css');
 <script src="recipe-text-changes.js" defer></script>
 <script src="recipe-review.js" defer></script>
 <?php } ?>
+<?php if ($matchingAvailable) { ?><script src="recipe-matches.js" defer></script><?php } ?>
 <script src="recipe-editor.js" defer></script>
 <script src="recipe-photos.js" defer></script>
 <?php if ($usdaAvailable) { ?><script src="usda.js" defer></script><?php } ?>

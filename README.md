@@ -85,15 +85,49 @@ incomplete. An ordinary measured ingredient still requires a positive amount.
 
 ## USDA FoodData Central
 
-Set `$app_config['usda_api_key']` in the local configuration or set
-`RECIPES_USDA_API_KEY` (preferred) or `USDA_API_KEY` in the environment. There
-is no default key. With a key, the standalone `getdata.php` page and both the
-ingredient editor and recipe editor support USDA lookup. Nutrition can still
-be entered manually without a key.
+**Match all ingredients** compares recipe ingredients against existing entries
+and the local USDA catalog. The local model chooses candidates; the nutrition
+values come from the selected records, not the model. Check the suggestions
+before applying them to the draft, particularly prepared foods, volume and item
+weights. A named dressing or dip may need its own recipe rather than a generic
+food. Use the individual USDA search to choose a different record.
+
+### Local catalog
+
+The catalog is a separate SQLite database outside the web root. It uses the
+[USDA FoodData Central full CSV release](https://fdc.nal.usda.gov/download-datasets/).
+Allow space for the current database, the incoming release and a replacement
+database. Python 3 with SQLite FTS5 and PHP's `proc_open` are needed for local
+search. Run `python3 tools/update_usda.py --database /path/to/foods.sqlite`
+as the account that will maintain the catalog. Set `usda_database` in
+`config.local.php` or `RECIPES_USDA_DATABASE` to the same absolute path.
+Set `usda_query_script` or `RECIPES_USDA_QUERY_SCRIPT` to the deployed absolute
+path of `tools/query_usda.py` if the tools are kept separately. Give the web
+server read access to the database and reader, not write access.
+
+For monthly checks, copy both `deploy/recipes-usda.*` files to
+`~/.config/systemd/user/`. Put `USDA_UPDATER=/absolute/path/to/update_usda.py`
+and `RECIPES_USDA_DATABASE=/absolute/path/to/foods.sqlite` on separate lines
+in `~/.config/recipes-usda.env`. Run `systemctl --user daemon-reload` and
+`systemctl --user enable --now recipes-usda.timer`. Check the next run with
+`systemctl --user list-timers recipes-usda.timer`. The updater skips an
+unchanged release and replaces the database only after a successful build.
+
+The standalone `getdata.php` page and both editors use the local catalog when
+available. Without a catalog, manual search can use `$app_config['usda_api_key']`,
+`RECIPES_USDA_API_KEY` or `USDA_API_KEY`. No key is included. Nutrition can
+still be entered manually without either source. Automatic selection uses
+the same local model endpoint as recipe imports.
+
+Source: U.S. Department of Agriculture, Agricultural Research Service.
+[FoodData Central](https://fdc.nal.usda.gov/), public domain.
 
 ## Development checks
 
 - `php -l header.php` checks PHP syntax; lint any other changed PHP files too.
 - `php tests/usda.php` runs the USDA tests.
+- `php tests/ingredient-match.php` checks model selections and fallback behavior.
+- `python3 -m unittest discover -s tests -p 'test_*usda.py'` tests local
+  search, nutrition data and replacement of the catalog with small fixtures.
 - `php odbctest.php` runs a CLI-only read from `categories` using the
   configured database. Run it only against a database intended for testing.

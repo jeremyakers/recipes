@@ -70,7 +70,7 @@
          const choices = widget.querySelector('[data-usda-choice]');
          choices.append(new Option('Select a match', ''));
          for (const food of foods) {
-            const label = food.description + (food.brandOwner ? ' — ' + food.brandOwner : '');
+            const label = [food.description, food.brandOwner || food.dataType, `FDC ${food.fdcId}`].filter(Boolean).join(' — ');
             choices.append(new Option(label, food.fdcId));
          }
          widget.querySelector('[data-usda-results]').hidden = false;
