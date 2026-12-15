@@ -16,3 +16,6 @@ config.local.php
 *.log
 /header.inc
 /layout.inc
+/tmp/
+*.sqlite
+__pycache__/
