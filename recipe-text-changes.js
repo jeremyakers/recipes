@@ -1,0 +1,304 @@
+(function () {
+   const photo = /\[\[photo:[0-9a-f]{32}\]\]/g;
+   const block = /^(?:br|div|p|li|ol|ul|h[1-6]|table|tbody|tr|td|th)$/i;
+   const numbered = /^\d+[.,):]\s*/;
+   const note = /^(?:yield|notes?|tips?|servings?)\b/i;
+   const space = /^\s$/;
+
+   // Retain the source location of each character while ignoring line padding and
+   // treating runs of whitespace (including nonbreaking spaces) as one space.
+   function recipeLines(editor, source, doc) {
+      const lines = [];
+      const markup = !editor && /<\/?[a-z][a-z0-9]*\b[^>]*>/i.test(source.value);
+      let text = '';
+      let points = [];
+      function endLine() {
+         if (text.endsWith(' ')) {
+            text = text.slice(0, -1);
+            points.pop();
+         }
+         if (text) lines.push({text, points});
+         text = '';
+         points = [];
+      }
+      function add(char, node, start, end) {
+         if (!editor && !markup && (char === '\r' || char === '\n')) {
+            endLine();
+         } else if (!space.test(char)) {
+            text += char;
+            points.push([{node, start, end}]);
+         } else if (text) {
+            if (!text.endsWith(' ')) {
+               text += ' ';
+               points.push([]);
+            }
+            points[points.length - 1].push({node, start, end});
+         }
+      }
+      function addText(value, node, offset) {
+         let from = 0;
+         for (const marker of value.matchAll(photo)) {
+            while (from < marker.index) {
+               add(value[from], node, offset + from, offset + from + 1);
+               from++;
+            }
+            from += marker[0].length;
+         }
+         for (; from < value.length; from++)
+            add(value[from], node, offset + from, offset + from + 1);
+      }
+      function walk(node) {
+         if (node.nodeType === 3) {
+            addText(node.data, node, 0);
+         } else if (node.nodeType === 1 && !node.matches('[data-recipe-photo], [contenteditable="false"]')) {
+            const separate = block.test(node.tagName);
+            if (separate) endLine();
+            node.childNodes.forEach(walk);
+            if (separate) endLine();
+         }
+      }
+      if (editor) {
+         editor.childNodes.forEach(walk);
+      } else {
+         // The fallback contains saved HTML, not just rendered text. Read tags
+         // as boundaries without reparsing or reserializing the user's markup.
+         const entity = doc.createElement('textarea');
+         let from = 0;
+         for (const match of source.value.matchAll(/<\/?([a-z][a-z0-9]*)\b[^>]*>|&(?:#x[\da-f]+|#\d+|[a-z][a-z0-9]*);/gi)) {
+            addText(source.value.slice(from, match.index), source, from);
+            from = match.index + match[0].length;
+            if (match[1]) {
+               if (block.test(match[1])) endLine();
+            } else {
+               entity.innerHTML = match[0]; // Only an entity-shaped string, never a tag.
+               if (entity.value === match[0]) {
+                  addText(match[0], source, match.index);
+               } else {
+                  for (let i = 0; i < entity.value.length; i++)
+                     add(entity.value[i], source, match.index, from);
+               }
+            }
+         }
+         addText(source.value.slice(from), source, from);
+      }
+      endLine();
+      return {lines, markup};
+   }
+
+   // Ordered matching keeps saved-only lines out of substitutions and prevents
+   // a missing step from shifting every later comparison by one.
+   function align(left, right, score) {
+      const table = Array.from({length: left.length + 1}, () => new Uint32Array(right.length + 1));
+      for (let i = left.length - 1; i >= 0; i--) {
+         for (let j = right.length - 1; j >= 0; j--) {
+            const weight = score(left[i], right[j]);
+            table[i][j] = Math.max(table[i + 1][j], table[i][j + 1],
+               weight ? weight + table[i + 1][j + 1] : 0);
+         }
+      }
+      const pairs = [];
+      for (let i = 0, j = 0; i < left.length && j < right.length;) {
+         const weight = score(left[i], right[j]);
+         if (weight && table[i][j] === weight + table[i + 1][j + 1]) {
+            pairs.push([i++, j++]);
+         } else if (table[i + 1][j] >= table[i][j + 1]) {
+            i++;
+         } else {
+            j++;
+         }
+      }
+      return pairs;
+   }
+
+   function lineInfo(text) {
+      return {
+         text,
+         note: text.match(note)?.[0].toLowerCase(),
+         step: text.match(numbered)?.[0].match(/^\d+/)[0],
+         words: text.toLowerCase().replace(numbered, '').match(/[\p{L}\p{M}\p{N}]+/gu) || [],
+      };
+   }
+
+   function lineScore(a, b, onlyLine) {
+      if (a.text === b.text) return 100;
+      if (a.note !== b.note) return 0;
+      const words = b.words.slice();
+      let shared = 0;
+      for (const word of a.words) {
+         const i = words.indexOf(word);
+         if (i >= 0) {
+            shared++;
+            words.splice(i, 1);
+         }
+      }
+      const overlap = shared / Math.max(a.words.length, b.words.length, 1);
+      if (overlap >= 0.4) return 10 + Math.round(50 * overlap);
+      return onlyLine || (a.step && a.step === b.step) ? 5 : 0;
+   }
+
+   function sameEdges(before, after) {
+      const a = Array.from(before);
+      const b = Array.from(after);
+      let first = 0;
+      let last = 0;
+      while (first < Math.min(a.length, b.length) && a[first] === b[first]) first++;
+      while (first + last < Math.min(a.length, b.length) &&
+             a[a.length - last - 1] === b[b.length - last - 1]) last++;
+      return [a.slice(0, first).join('').length, a.slice(a.length - last).join('').length];
+   }
+
+   function textEdits(before, after, add) {
+      const tokens = text => Array.from(text.matchAll(/[\p{L}\p{M}\p{N}]+|[^\s]/gu));
+      const a = tokens(before);
+      const b = tokens(after);
+      const pairs = align(a, b, (x, y) => x[0] === y[0] ? 1 : 0);
+      const word = /^[\p{L}\p{M}\p{N}]/u;
+      let ai = 0;
+      let bi = 0;
+      let start = 0;
+      let afterStart = 0;
+      for (const [i, j] of [...pairs, [a.length, b.length]]) {
+         const end = a[i]?.index ?? before.length;
+         const afterEnd = b[j]?.index ?? after.length;
+         if (i > ai && i - ai === j - bi &&
+             a.slice(ai, i).every((token, k) => word.test(token[0]) === word.test(b[bi + k][0]))) {
+            // Adjacent changed words/punctuation should still have separate checkboxes.
+            for (let k = 0; ai + k < i; k++) {
+               const x = a[ai + k];
+               const y = b[bi + k];
+               add(x.index, x.index + x[0].length, y.index, y.index + y[0].length);
+            }
+         } else if (before.slice(start, end) !== after.slice(afterStart, afterEnd)) {
+            const [first, last] = sameEdges(before.slice(start, end), after.slice(afterStart, afterEnd));
+            add(start + first, end - last, afterStart + first, afterEnd - last);
+         }
+         if (a[i]) {
+            start = end + a[i][0].length;
+            afterStart = afterEnd + b[j][0].length;
+         }
+         ai = i + 1;
+         bi = j + 1;
+      }
+   }
+
+   function preview(text, start, end) {
+      const from = Math.max(0, start - 24);
+      const to = Math.min(text.length, end + 24);
+      const prefix = from ? '…' : '';
+      return [prefix + text.slice(from, to) + (to < text.length ? '…' : ''),
+         start - from + prefix.length, end - from + prefix.length];
+   }
+
+   function recipeTextChanges(editor, source, incoming) {
+      if (typeof incoming !== 'string') return [];
+      const imported = incoming.replace(photo, '').split(/\r\n?|\n/)
+         .map(line => line.trim().replace(/\s+/g, ' ')).filter(Boolean);
+      if (!imported.length) return [];
+      const rich = editor && !editor.hidden ? editor : null;
+      const field = rich || source;
+      const doc = field.ownerDocument;
+      const {lines, markup} = recipeLines(rich, source, doc);
+      if (lines.map(line => line.text).join(' ') === imported.join(' ')) return [];
+      const changes = [];
+      const escapeText = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const notify = () => field.dispatchEvent(new Event('input', {bubbles: true}));
+
+      function addChange(label, beforeText, start, end, afterText, nextStart, nextEnd, apply) {
+         const [before, beforeStart, beforeEnd] = preview(beforeText, start, end);
+         const [after, afterStart, afterEnd] = preview(afterText, nextStart, nextEnd);
+         changes.push({label, before, after, beforeStart, beforeEnd, afterStart, afterEnd, apply});
+      }
+
+      function replace(line, start, end, text) {
+         const pieces = [];
+         for (const point of line.points.slice(start, end).flat()) {
+            const previous = pieces[pieces.length - 1];
+            if (previous && previous.node === point.node && previous.end >= point.start)
+               previous.end = Math.max(previous.end, point.end);
+            else
+               pieces.push({...point});
+         }
+         if (!pieces.length) {
+            const point = start ? line.points[start - 1].at(-1) : line.points[0][0];
+            const offset = start ? point.end : point.start;
+            pieces.push({node: point.node, start: offset, end: offset});
+         }
+         // Change text only: a range deletion could also remove tags or photos.
+         const parts = Array.from(text);
+         const replacements = pieces.map((part, i) =>
+            parts.splice(0, i === pieces.length - 1 ? parts.length : part.end - part.start).join(''));
+         for (let i = pieces.length - 1; i >= 0; i--) {
+            const {node, start: from, end: to} = pieces[i];
+            if (rich)
+               node.replaceData(from, to - from, replacements[i]);
+            else
+               source.setRangeText(escapeText(replacements[i]), from, to);
+         }
+         notify();
+      }
+
+      function insert(beforeLine, texts) {
+         const point = beforeLine?.points[0][0];
+         const leading = !point && (lines.length || (rich ? rich.querySelector('[data-recipe-photo]') : source.value.trim()));
+         if (rich) {
+            // Store the end offset now so repeated appends apply in reverse order.
+            const end = rich.childNodes.length;
+            return () => {
+               const fragment = doc.createDocumentFragment();
+               if (leading) fragment.append(doc.createElement('br'));
+               texts.forEach((text, i) => {
+                  if (i) fragment.append(doc.createElement('br'));
+                  fragment.append(text);
+               });
+               if (point) fragment.append(doc.createElement('br'));
+               const range = doc.createRange();
+               range.setStart(point ? point.node : rich, point ? point.start : end);
+               range.insertNode(fragment);
+               notify();
+            };
+         }
+         const end = point ? point.start : source.value.length;
+         const divider = markup ? '<br>' : '\n';
+         const text = (leading ? divider : '') + texts.map(escapeText).join(divider) + (point ? divider : '');
+         return () => {
+            source.setRangeText(text, end, end);
+            notify();
+         };
+      }
+
+      if (!lines.length) {
+         const text = imported.join('\n');
+         addChange('Add instructions', '', 0, 0, text, 0, text.length, insert(null, imported));
+         return changes;
+      }
+
+      const pairs = align(lines.map(line => lineInfo(line.text)), imported.map(lineInfo),
+         (a, b) => lineScore(a, b, lines.length === 1 && imported.length === 1));
+      let importedAt = 0;
+      let savedAt = 0;
+      for (const [i, j] of [...pairs, [lines.length, imported.length]]) {
+         const beforeLine = lines[i < lines.length ? i : pairs.length ? savedAt : lines.length];
+         while (importedAt < j) {
+            const text = imported[importedAt++];
+            addChange('Add step', '', 0, 0, text, 0, text.length, insert(beforeLine, [text]));
+         }
+         if (i < lines.length) {
+            const line = lines[i];
+            const after = imported[j];
+            textEdits(line.text, after, (start, end, nextStart, nextEnd) => {
+               const beforePart = line.text.slice(start, end);
+               const afterPart = after.slice(nextStart, nextEnd);
+               if (beforePart === afterPart) return;
+               const [first, last] = sameEdges(beforePart, afterPart);
+               addChange('Edit instructions', line.text, start, end, after, nextStart, nextEnd,
+                  () => replace(line, start + first, end - last, afterPart.slice(first, afterPart.length - last)));
+            });
+         }
+         savedAt = i + 1;
+         importedAt = j + 1;
+      }
+      return changes;
+   }
+
+   Object.assign(window, {recipeTextChanges});
+}());

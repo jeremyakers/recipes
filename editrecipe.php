@@ -161,6 +161,7 @@ $ingredientNamesFolded = array_map('strtolower', $ingredientNames);
 $scrollToIngredients = ($_POST['scrollto'] ?? $_GET['scrollto'] ?? '') === 'ingredient';
 $usdaAvailable = (bool) usda_api_key();
 $importAvailable = (bool) recipe_import_endpoint();
+$reviewImport = $recipeid && ($_GET['review'] ?? '') === '1';
 
 function editor_ingredient_row($index, $row, $units, $nutritionFields, $ingredientNamesFolded, $usdaAvailable)
 {
@@ -241,13 +242,13 @@ ui_start($title, 'recipes', 'recipe-editor.css');
       <?php } ?></p>
    <?php } ?>
    <?php if ($importAvailable) { ?>
-      <details class="panel" id="import"<?= ($_GET['import'] ?? '') === '1' ? ' open' : '' ?> data-has-recipe="<?= $recipeid ? '1' : '0' ?>" data-upload-limit="<?= (int) ini_get('max_file_uploads') ?>">
+      <details class="panel" id="import"<?= $reviewImport || ($_GET['import'] ?? '') === '1' ? ' open' : '' ?> data-has-recipe="<?= $recipeid ? '1' : '0' ?>" data-upload-limit="<?= (int) ini_get('max_file_uploads') ?>">
          <summary>Import from text or photo</summary>
          <noscript><p>Enable JavaScript to import. You can still enter your recipe below.</p></noscript>
          <div id="recipe-import-controls" hidden>
             <label class="field" for="recipe-import-text">Recipe text or screenshot</label>
             <textarea id="recipe-import-text" rows="4" aria-describedby="recipe-import-help"></textarea>
-            <p class="muted" id="recipe-import-help">Paste text or screenshots here, or choose photos below. You can include text and images. Photos are attached when you save and are visible only on the home network by default.</p>
+            <p class="muted" id="recipe-import-help">Paste text or screenshots here, or choose photos below. You can include text and images. <span id="recipe-import-photo-help">Photos are attached when you save and are visible only on the home network by default.</span><span id="recipe-review-photo-help" hidden>Choose which photos to attach after reviewing. Attached photos save as home only by default.</span></p>
             <div class="actions">
                <label class="field">Photos <input type="file" id="recipe-import-image" accept="image/*" multiple></label>
                <button type="button" class="button" id="recipe-import-current" hidden>Use current instructions</button>
@@ -256,8 +257,9 @@ ui_start($title, 'recipes', 'recipe-editor.css');
             <div class="actions">
                <label class="field">Import
                   <select id="recipe-import-mode">
-                     <option value="ingredients"<?= $recipeid ? ' selected' : '' ?>>Ingredients only</option>
+                     <option value="ingredients"<?= $recipeid && !$reviewImport ? ' selected' : '' ?>>Ingredients only</option>
                      <option value="whole"<?= $recipeid ? '' : ' selected' ?>>Whole recipe (fill empty fields)</option>
+                     <?php if ($recipeid) { ?><option value="review"<?= $reviewImport ? ' selected' : '' ?>>Review and complete</option><?php } ?>
                   </select>
                </label>
                <button type="button" class="button" id="recipe-import-start">Import to draft</button>
@@ -266,6 +268,20 @@ ui_start($title, 'recipes', 'recipe-editor.css');
                <label><input type="checkbox" id="recipe-import-replace"> Replace existing instructions</label>
             </div>
             <p id="recipe-import-status" role="status">Review the draft before saving. Import does not save your recipe.</p>
+            <?php if ($recipeid) { ?>
+               <section id="recipe-review" aria-labelledby="recipe-review-heading" hidden>
+                  <h2 id="recipe-review-heading" tabindex="-1">Suggested changes</h2>
+                  <div class="actions">
+                     <button type="button" class="button" id="recipe-review-select-all">Select all</button>
+                     <button type="button" class="button" id="recipe-review-select-none">Select none</button>
+                  </div>
+                  <div id="recipe-review-groups"></div>
+                  <div class="actions">
+                     <button type="button" class="button primary" id="recipe-review-apply-selected">Apply selected to draft</button>
+                     <button type="button" class="button" id="recipe-review-apply-all">Apply all to draft</button>
+                  </div>
+               </section>
+            <?php } ?>
          </div>
       </details>
    <?php } ?>
@@ -424,6 +440,10 @@ ui_start($title, 'recipes', 'recipe-editor.css');
    'ingredients' => $ingredientData, 'units' => $unitData, 'savedRows' => $savedRows,
    'savedServings' => $stored['servings'] ?? null,
 ], JSON_HEX_TAG | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR) ?></script>
+<?php if ($importAvailable && $recipeid) { ?>
+<script src="recipe-text-changes.js" defer></script>
+<script src="recipe-review.js" defer></script>
+<?php } ?>
 <script src="recipe-editor.js" defer></script>
 <script src="recipe-photos.js" defer></script>
 <?php if ($usdaAvailable) { ?><script src="usda.js" defer></script><?php } ?>

@@ -245,12 +245,21 @@
       const status = document.getElementById('recipe-import-status');
       const form = source.form;
       const category = form.elements.category;
+      const clean = value => typeof value === 'string' ? value.trim() : '';
+      const nameKey = name => name.trim().replace(/\s+/g, ' ').toLowerCase();
       let categorySet = importPanel.dataset.hasRecipe === '1' || category.hasAttribute('data-category-set');
       const images = new Map();
       const uploadLimit = Number(importPanel.dataset.uploadLimit);
       const totalLimit = Number(document.getElementById('recipe-photos').dataset.photoTotal);
       let nextImage = 1;
       const unitIds = new Map(estimateData.units.map(unit => [unit.sname.trim().toLowerCase(), String(unit.id)]));
+      const review = importPanel.dataset.hasRecipe === '1' ? window.setupRecipeReview({
+         form, rows, editor, source, start, status, clean, nameKey, decimal, ingredientAmount, importedMeasure,
+         addIngredient: (name, measure) => fillImportedRow(blankIngredientRow() || appendRow(), name, measure),
+         prepareRow,
+         setCategory: value => { category.value = value; categorySet = true; },
+         afterApply: () => { refreshEstimates(); refreshInstructionsButton(); },
+      }) : null;
 
       function instructionsText() {
          return (editor.hidden ? source.value : editor.innerText).trim();
@@ -266,18 +275,30 @@
          if (replaceOption.hidden) replace.checked = false;
       }
 
+      function refreshMode() {
+         const reviewing = mode.value === 'review';
+         start.textContent = reviewing ? 'Review suggestions' : 'Import to draft';
+         document.getElementById('recipe-import-photo-help').hidden = reviewing;
+         document.getElementById('recipe-review-photo-help').hidden = !reviewing;
+         refreshInstructionsButton();
+      }
+
       category.addEventListener('change', () => { categorySet = true; });
-      mode.addEventListener('change', refreshInstructionsButton);
+      mode.addEventListener('change', () => { review?.invalidate(); refreshMode(); });
+      text.addEventListener('input', () => review?.invalidate());
       [source, editor].forEach(field => field.addEventListener('input', refreshInstructionsButton));
       useInstructions.addEventListener('click', function () {
          const current = instructionsText();
          if (!current) return;
          const pasted = text.value.trim();
-         if (!pasted.includes(current)) text.value = [pasted, current].filter(Boolean).join('\n\n');
+         if (!pasted.includes(current)) {
+            text.value = [pasted, current].filter(Boolean).join('\n\n');
+            review?.invalidate();
+         }
          status.textContent = 'Current instructions are included in the import text.';
          text.focus();
       });
-      refreshInstructionsButton();
+      refreshMode();
       controls.hidden = false;
 
       function addImage(blob) {
@@ -286,36 +307,51 @@
          const item = document.createElement('li');
          const preview = document.createElement('img');
          const remove = document.createElement('button');
+         const pending = document.createElement('small');
          const url = URL.createObjectURL(compressedFile);
+         const image = {
+            file: compressedFile, url, label: `Image ${number}`, dispatched: false,
+            attach() {
+               if (image.dispatched) return;
+               image.dispatched = true;
+               pending.hidden = true;
+               document.dispatchEvent(new CustomEvent('recipe-import-image', {detail: {file: compressedFile}}));
+            },
+         };
          preview.src = url;
          preview.alt = `Attached image ${number}`;
+         pending.textContent = 'Not in draft';
+         pending.hidden = mode.value !== 'review';
          remove.type = 'button';
          remove.className = 'button';
          remove.disabled = true;
          remove.textContent = 'Remove';
          remove.setAttribute('aria-label', `Remove image ${number}`);
          remove.addEventListener('click', function () {
+            const invalidated = review?.invalidate();
             URL.revokeObjectURL(url);
             images.delete(remove);
             item.remove();
             attachments.hidden = images.size === 0;
-            document.dispatchEvent(new CustomEvent('recipe-import-remove', {detail: {file: compressedFile}}));
-            status.textContent = 'Image removed.';
+            if (image.dispatched)
+               document.dispatchEvent(new CustomEvent('recipe-import-remove', {detail: {file: compressedFile}}));
+            if (!invalidated) status.textContent = 'Image removed.';
             file.focus();
          });
-         images.set(remove, compressedFile);
-         item.append(preview, remove);
+         images.set(remove, image);
+         item.append(preview, pending, remove);
          attachments.append(item);
          attachments.hidden = false;
-         document.dispatchEvent(new CustomEvent('recipe-import-image', {detail: {file: compressedFile}}));
+         if (mode.value !== 'review') image.attach();
       }
 
       async function attachImages(blobs) {
+         const invalidated = review?.invalidate();
          setBusy(true);
          status.textContent = 'Preparing images…';
          let failed = 0;
          let limitReached = false;
-         let totalSize = Array.from(images.values()).reduce((total, file) => total + file.size, 0);
+         let totalSize = Array.from(images.values()).reduce((total, image) => total + image.file.size, 0);
          for (const blob of blobs) {
             if (images.size >= uploadLimit || totalSize >= totalLimit) {
                limitReached = true;
@@ -335,9 +371,10 @@
          }
          setBusy(false);
          status.textContent = [
-            images.size ? `${images.size} image${images.size === 1 ? '' : 's'} attached.` : '',
+            images.size ? `${images.size} image${images.size === 1 ? '' : 's'} ready.` : '',
             failed ? `Could not read ${failed} image${failed === 1 ? '' : 's'}. Try JPG, PNG or a screenshot.` : '',
             limitReached ? 'Upload limit reached. Remove an image to add more.' : '',
+            invalidated ? 'Run review again to see updated suggestions.' : '',
          ].filter(Boolean).join(' ');
       }
 
@@ -373,7 +410,10 @@
          const body = new FormData();
          body.append('recipe_token', form.elements.recipe_token.value);
          body.append('text', input);
-         images.forEach(image => body.append('image[]', image));
+         images.forEach(image => body.append('image[]', image.file));
+         const reviewing = mode.value === 'review';
+         review?.invalidate(false);
+         const draft = reviewing ? review.snapshot() : null;
          const whole = mode.value === 'whole';
          const replaceMarkup = whole && replace.checked ? instructionsMarkup() : null;
          replace.checked = false;
@@ -385,7 +425,11 @@
             if (typeof result?.error === 'string' && result.error) {
                status.textContent = result.error;
             } else if (response.ok && Array.isArray(result?.recipe?.lines)) {
-               applyRecipe(result.recipe, whole, replaceMarkup);
+               if (reviewing) review.show(result.recipe, Array.from(images.values()), input, draft);
+               else {
+                  images.forEach(image => image.attach());
+                  applyRecipe(result.recipe, whole, replaceMarkup);
+               }
             } else {
                throw new Error();
             }
@@ -396,8 +440,31 @@
          }
       });
 
-      const clean = value => typeof value === 'string' ? value.trim() : '';
-      const nameKey = name => name.trim().replace(/\s+/g, ' ').toLowerCase();
+      function blankIngredientRow() {
+         return Array.from(rows.children).find(row => Array.from(row.querySelectorAll('input, select'))
+            .every(field => field.type === 'checkbox' ? !field.checked : !field.value));
+      }
+
+      function importedMeasure(line) {
+         const amount = clean(line.amount);
+         const unit = clean(line.unit);
+         const unitId = unitIds.get(unit.toLowerCase());
+         const number = ingredientAmount(amount);
+         const measured = Number.isFinite(number) && number > 0 && unitId !== undefined;
+         const comment = [
+            clean(line.comment), !measured && (amount || unit) ? `Source measure: ${[amount, unit].filter(Boolean).join(' ')}` : '',
+         ].filter(Boolean).join(' — ');
+         return {amount, unit, unitId, number, measured, comment};
+      }
+
+      function fillImportedRow(row, name, {amount, unitId, measured, comment}) {
+         row.querySelector('[data-ingredient-name]').value = name;
+         row.querySelector('[data-ingredient-amount]').value = measured ? amount : '';
+         row.querySelector('[data-ingredient-unit]').value = measured ? unitId : '';
+         row.querySelector('[name$="[comment]"]').value = comment;
+         row.querySelector('[data-ingredient-unmeasured]').checked = !measured;
+         prepareRow(row);
+      }
 
       function applyRecipe(recipe, whole, replaceMarkup) {
          let added = 0;
@@ -408,8 +475,7 @@
          let instructionsReplaced = false;
          let unmatchedCategory = false;
          const names = new Set(Array.from(rows.children, row => nameKey(row.querySelector('[data-ingredient-name]').value)));
-         let blankRow = Array.from(rows.children).find(row => Array.from(row.querySelectorAll('input, select'))
-            .every(field => field.type === 'checkbox' ? !field.checked : !field.value));
+         let blankRow = blankIngredientRow();
          for (const line of recipe.lines) {
             const name = clean(line?.name);
             const key = nameKey(name);
@@ -421,22 +487,10 @@
             names.add(key);
             const row = blankRow || appendRow();
             blankRow = null;
-            const amount = clean(line.amount);
-            const unit = clean(line.unit);
-            const unitId = unitIds.get(unit.toLowerCase());
-            const number = ingredientAmount(amount);
-            const measured = Number.isFinite(number) && number > 0 && unitId !== undefined;
-            const note = clean(line.comment);
-            row.querySelector('[data-ingredient-name]').value = name;
-            row.querySelector('[data-ingredient-amount]').value = measured ? amount : '';
-            row.querySelector('[data-ingredient-unit]').value = measured ? unitId : '';
-            row.querySelector('[name$="[comment]"]').value = [
-               note, !measured && (amount || unit) ? `Source measure: ${[amount, unit].filter(Boolean).join(' ')}` : '',
-            ].filter(Boolean).join(' — ');
-            row.querySelector('[data-ingredient-unmeasured]').checked = !measured;
-            prepareRow(row);
+            const measure = importedMeasure(line);
+            fillImportedRow(row, name, measure);
             added++;
-            if (!measured) unknown++;
+            if (!measure.measured) unknown++;
          }
          if (whole) {
             for (const field of ['name', 'servings', 'time', ...nutrients, 'ed']) {

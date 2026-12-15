@@ -63,11 +63,20 @@ The server needs to serve
 Without a configured endpoint you can still create and edit recipes manually.
 
 On the home network, start with **Import recipe** or open a saved recipe and
-choose **Import ingredients**. Use the existing directions, paste a recipe or
+choose **Review and complete**. Use the existing directions, paste a recipe or
 provide one or more pictures. The app sends the input to your configured
 model, not to an external AI service. Check the draft
 before saving, especially measurements and nutrition. Only **Save recipe**
 writes the recipe and any new ingredient names.
+
+For an existing recipe, compare the source with your current draft. Review
+missing ingredients and measurements, individual instruction changes, serving
+and nutrition differences, and the photos to keep. Choose individual suggestions
+or apply them all to the draft, then check the result before saving. A difference
+is not necessarily a mistake: keep your own substitutions or notes if intended.
+To add ingredients without comparing the other fields, switch to **Ingredients
+only**. **Whole recipe** fills empty fields and can replace instructions when
+you explicitly choose that option.
 
 Where the source gives no quantity, mark the amount unknown or fill it in.
 The existing schema stores an unknown measurement as zero with the count unit;

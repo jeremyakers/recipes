@@ -41,7 +41,9 @@
    </div>
    <?php if($can_edit) { ?>
       <div class="actions">
-         <?php if (recipe_import_endpoint()) { ?><a class="button" href="editrecipe.php?recipeid=<?= h($recipe) ?>&amp;import=1#import">Import ingredients</a><?php } ?>
+         <?php if (recipe_import_endpoint()) { ?>
+            <a class="button" href="editrecipe.php?recipeid=<?= h($recipe) ?>&amp;import=1&amp;review=1#import">Review and complete</a>
+         <?php } ?>
          <a class="button primary" href="editrecipe.php?recipeid=<?= h($recipe) ?>">Edit recipe</a>
       </div>
    <?php } ?>

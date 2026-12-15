@@ -1,0 +1,68 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Recipe instruction change tests</title>
+<div id="instructions-editor" contenteditable="true"></div>
+<textarea id="instructions"></textarea>
+<pre id="result">Running</pre>
+<script src="../recipe-text-changes.js"></script>
+<script>
+   const editor = document.getElementById('instructions-editor');
+   const source = document.getElementById('instructions');
+   const result = document.getElementById('result');
+   const suggest = text => recipeTextChanges(editor, source, text);
+   const apply = changes => changes.slice().reverse().forEach(change => change.apply());
+   function equal(actual, expected) {
+      if (actual !== expected)
+         throw new Error(`Expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+   }
+
+   try {
+      editor.innerHTML = '<p><b>1, Cut</b> teh&nbsp;  <em>onoin</em>.</p><p>YIELD: 4 servings.</p>';
+      const strong = editor.querySelector('b');
+      const emphasis = editor.querySelector('em');
+      const changes = suggest('1. Cut the onion.');
+      equal(changes.length, 3);
+      equal(changes[0].before.slice(changes[0].beforeStart, changes[0].beforeEnd), ',');
+      equal(changes[0].after.slice(changes[0].afterStart, changes[0].afterEnd), '.');
+      equal(changes[1].before.slice(changes[1].beforeStart, changes[1].beforeEnd), 'teh');
+      apply([changes[0], changes[2]]);
+      equal(editor.innerHTML, '<p><b>1. Cut</b> teh&nbsp;  <em>onion</em>.</p><p>YIELD: 4 servings.</p>');
+      equal(editor.querySelector('b'), strong);
+      equal(editor.querySelector('em'), emphasis);
+      equal(suggest(' 1. Cut teh onion. ').length, 0);
+      equal(suggest('').length, 0);
+
+      editor.innerHTML = '<p>Mix\n   teh sugar.</p>';
+      const wrapped = suggest('Mix the sugar.');
+      equal(wrapped.length, 1);
+      apply(wrapped);
+      equal(editor.innerHTML, '<p>Mix\n   the sugar.</p>');
+
+      editor.innerHTML = '<p>1. Mix.</p><p>4. Serve.</p><p>YIELD: 4.</p>';
+      const steps = suggest('1. Mix.\n2. Chill.\n3. Slice.\n4. Serve.\n5. Store leftovers.');
+      equal(steps.length, 3);
+      apply(steps);
+      equal(editor.innerText.replace(/\n+/g, '\n'),
+         '1. Mix.\n2. Chill.\n3. Slice.\n4. Serve.\n5. Store leftovers.\nYIELD: 4.');
+
+      editor.innerHTML = '<br>';
+      const start = suggest('Add <img src=x>.\nStir & serve.');
+      equal(start.length, 1);
+      apply(start);
+      equal(editor.querySelector('img'), null);
+      equal(editor.textContent, 'Add <img src=x>.Stir & serve.');
+
+      editor.hidden = true;
+      source.value = '<p><b>1, Cut</b> teh&nbsp; onoin.</p><p>YIELD: 4 servings.</p>';
+      apply(suggest('1. Cut the onion.'));
+      equal(source.value, '<p><b>1. Cut</b> the&nbsp; onion.</p><p>YIELD: 4 servings.</p>');
+      source.value = 'Mix.\nServe.';
+      apply(suggest('Mix.\nAdd <em>salt</em> & stir.\nServe.'));
+      equal(source.value, 'Mix.\nAdd &lt;em&gt;salt&lt;/em&gt; &amp; stir.\nServe.');
+      equal(suggest('Mix.\nAdd <em>salt</em> & stir.\nServe.').length, 0);
+      result.textContent = 'PASS';
+   } catch (error) {
+      result.textContent = `FAIL: ${error.message}`;
+      throw error;
+   }
+</script>
