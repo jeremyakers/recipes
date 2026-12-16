@@ -49,6 +49,11 @@ deploying this version. Grant the browsing account SELECT on `recipe_photos`
 and the editing account SELECT, INSERT, UPDATE and DELETE. Back up that table
 alongside the recipes. No photo files belong in the web directory or Git.
 
+For the legacy ASCII database, run `migrations/recipe-unicode.sql` after
+creating the photos table. The editor sends Unicode text, including fractions
+like ¼ and curly quotes decoded from older HTML. The database columns as well
+as the connection must support these characters for edits to save.
+
 Pictures attached to a recipe can also appear within the instructions.
 They are home-only unless you explicitly make a photo public. For example,
 you can keep a reference page private while sharing a photo of your dish.

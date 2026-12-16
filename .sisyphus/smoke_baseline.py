@@ -178,7 +178,7 @@ def main() -> None:
     new_ingredient = site.request(INGREDIENT)
     new_ingredient.check("ingredient_editor", "Save ingredient")
     suffix = uuid4().hex[:12]
-    recipe_name, ingredient_name = f"Smoke Recipe {suffix}", f"Smoke Ingredient {suffix}"
+    recipe_name, ingredient_name = f"Smoke Recipe ½ {suffix}", f"Smoke Ingredient café {suffix}"
     print(f"Temporary fixtures: {recipe_name}; {ingredient_name} (updates append ' Updated')", flush=True)
     recipe_fields = {"name": recipe_name, "time": "15", "servings": "2", "calories": "100",
                      "ed": "1", "carbs": "10", "fat": "2", "protein": "5", "fiber": "1",
@@ -209,16 +209,18 @@ def main() -> None:
         site.request(detail_path).check("read_created_recipe", recipe_fields["instructions"])
         recipe_name += " Updated"
         recipe_fields |= {"name": recipe_name, "time": "20", "servings": "4",
-                          "instructions": "Updated smoke test instructions."}
+                          "instructions": "Cook’s note: add ¼ cup, then ⅓ cup. 🍞"}
         recipe = site.submit(recipe, "save", recipe_fields)
         recipe.check("update_recipe", "Recipe saved.")
-        site.request(detail_path).check("read_updated_recipe", f"<h1>{recipe_name}</h1>")
+        updated = site.request(detail_path)
+        updated.check("read_updated_recipe", f"<h1>{recipe_name}</h1>")
+        updated.check("unicode_instructions", recipe_fields["instructions"])
 
         form = recipe.form("save")
         unit = next((value for value in form.choices.get("lines[0][unit]", []) if value), "")
         require(bool(unit), "recipe editor: no ingredient unit available")
         row = {"lines[0][name]": ingredient_name, "lines[0][amount]": "1/2",
-               "lines[0][unit]": unit, "lines[0][comment]": "Smoke ingredient note"}
+               "lines[0][unit]": unit, "lines[0][comment]": "Slice ½-inch thick — chilled"}
         site.submit(recipe, "save", recipe_fields | row | {"lines[0][amount]": "0"}).check(
             "invalid_ingredient_amount", "enter a positive amount", 422
         )
