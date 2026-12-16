@@ -37,13 +37,15 @@
       same(['Tomatoes', 'tomato']);
       same(['Cherries', 'cherry']);
       same(['Eggs', 'egg']);
+      same(['Eggs', 'Egg, whole', 'whole egg']);
+      same(['egg whites', 'Egg, white']);
       same(['Potatoes', 'potato']);
       same(['Peaches', 'peach']);
       equal(key('Granola Bars'), key('granola bar'));
 
       // Different foods and qualifiers must never merge.
       different([
-         'egg', 'Egg Substitute',
+         'egg', 'Egg Substitute', 'egg whites', 'egg yolk',
          'sugar', 'Ideal Sweetner',
          'red bell peppers', 'yellow bell peppers',
          'wheat flour', 'whole wheat flour',

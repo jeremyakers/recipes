@@ -212,7 +212,7 @@ function editor_ingredient_row($index, $row, $units, $nutritionFields, $ingredie
               </label>
              <button type="button" class="button" data-remove-ingredient hidden>Remove</button>
           </div>
-          <p class="new-ingredient-note" data-new-ingredient><?= $name === '' ? '' : ($new ? 'New ingredient — saving this recipe will add it to your ingredient list.' : 'Existing ingredient — already in your ingredient list.') ?></p>
+          <p class="new-ingredient-note" data-new-ingredient><?= $name === '' ? '' : ($new ? 'New ingredient — saving this recipe will add it to your ingredient library.' : 'Existing ingredient — already in your ingredient library.') ?></p>
           <fieldset class="ingredient-nutrition" data-new-nutrition<?= $new ? '' : ' hidden disabled' ?>>
               <legend>Nutrition per serving for this new ingredient (optional)</legend>
               <p class="muted">Use the nutrition label per serving. Blank nutrients are saved as zero. For volume or count, include the weight per cup or item.</p>
@@ -260,12 +260,14 @@ ui_start($title, 'recipes', 'recipe-editor.css');
          <div id="recipe-import-controls" hidden>
             <label class="field" for="recipe-import-text">Recipe text or screenshot</label>
             <textarea id="recipe-import-text" rows="4" aria-describedby="recipe-import-help"></textarea>
-            <p class="muted" id="recipe-import-help">Paste text or screenshots here, or choose photos below. You can include text and images. <span id="recipe-import-photo-help">Photos are attached when you save and are visible only on the home network by default.</span><span id="recipe-review-photo-help" hidden>Choose which photos to attach after reviewing. Attached photos save as home only by default.</span></p>
+            <p class="muted" id="recipe-import-help">Paste recipe text or a screenshot, or choose photos below. You can use both text and photos.</p>
             <div class="actions">
-               <label class="field">Photos <input type="file" id="recipe-import-image" accept="image/*" multiple></label>
+               <input type="file" id="recipe-import-image" accept="image/*" multiple hidden>
+               <button type="button" class="button" id="recipe-import-choose" aria-describedby="recipe-import-photo-count">Choose photos</button>
+               <span id="recipe-import-photo-count" class="muted" role="status">0 photos added</span>
                <button type="button" class="button" id="recipe-import-current" hidden>Use current instructions</button>
             </div>
-            <ul id="recipe-import-attachments" aria-label="Images attached for import" hidden></ul>
+            <ul id="recipe-import-attachments" aria-label="Photos added for reading" hidden></ul>
             <div class="actions">
                <label class="field">Import
                   <select id="recipe-import-mode">
@@ -279,7 +281,9 @@ ui_start($title, 'recipes', 'recipe-editor.css');
             <div id="recipe-import-replace-option" hidden>
                <label><input type="checkbox" id="recipe-import-replace"> Replace existing instructions</label>
             </div>
-            <p id="recipe-import-status" role="status">Review the draft before saving. Import does not save your recipe.</p>
+            <p class="muted" id="recipe-import-photo-help">Tap Import to draft, then check the recipe and Photos below before tapping Save recipe. Attached photos are home only by default.</p>
+            <p class="muted" id="recipe-review-photo-help" hidden>Choose which changes and photos to keep after review. Photos are private to your home network by default.</p>
+            <p id="recipe-import-status" role="status"></p>
             <aside id="margin-notes" class="notice" hidden>
                <strong>Handwritten amounts spotted</strong>
                <p>The import uses the printed amounts. Check the pencil readings against your photo. To adjust a batch, use <a href="#batch-scale">Scale ingredients</a> below.</p>
@@ -288,14 +292,15 @@ ui_start($title, 'recipes', 'recipe-editor.css');
             <?php if ($recipeid) { ?>
                <section id="recipe-review" aria-labelledby="recipe-review-heading" hidden>
                   <h2 id="recipe-review-heading" tabindex="-1">Suggested changes</h2>
+                  <p>Check what you want, tap <strong>Apply selected</strong>, then <strong>Save recipe</strong>. Apply all includes unchecked changes and photos.</p>
                   <div class="actions">
                      <button type="button" class="button" id="recipe-review-select-all">Select all</button>
                      <button type="button" class="button" id="recipe-review-select-none">Select none</button>
                   </div>
                   <div id="recipe-review-groups"></div>
-                  <div class="actions">
+                  <div class="actions recipe-review-apply">
                      <button type="button" class="button primary" id="recipe-review-apply-selected">Apply selected to draft</button>
-                     <button type="button" class="button" id="recipe-review-apply-all">Apply all to draft</button>
+                     <button type="button" class="button" id="recipe-review-apply-all">Apply all</button>
                   </div>
                </section>
             <?php } else { ?>

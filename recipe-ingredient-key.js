@@ -25,7 +25,11 @@
       const rotated = segments.length > 1 ?
          segments.slice(1).join(' ').trim() + ' ' + segments[0].trim() : text;
       const words = rotated.replace(punctuation, ' ').trim().split(/\s+/).filter(Boolean);
-      return words.map(singular).join(' ');
+      const key = words.map(singular).join(' ');
+      // A whole egg is distinct from whites, yolks and egg substitutes.
+      if (key === 'whole egg') return 'egg';
+      if (key === 'white egg' && segments.length === 2) return 'egg white';
+      return key;
    }
 
    Object.assign(window, {recipeIngredientKey});

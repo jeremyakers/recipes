@@ -5,7 +5,7 @@
 
    window.setupRecipeReview = function ({
       form, rows, editor, source, start, status, clean, nameKey, decimal, ingredientAmount, importedMeasure,
-      addIngredient, prepareRow, setCategory, afterApply,
+      addIngredient, prepareRow, setCategory, afterApply, resolveIngredientName,
    }) {
       const panel = document.getElementById('recipe-review');
       const groups = document.getElementById('recipe-review-groups');
@@ -47,7 +47,8 @@
          selected.filter(change => change.text).reverse().forEach(change => change.apply());
          selected.filter(change => !change.text).forEach(change => change.apply());
          afterApply();
-         status.textContent = `${selected.length} change${selected.length === 1 ? '' : 's'} applied to the draft. Save recipe when ready.`;
+         status.textContent = `${selected.length} change${selected.length === 1 ? '' : 's'} applied. Check the recipe below, then tap Save recipe.`;
+         status.scrollIntoView({block: 'nearest'});
       }
 
       function setSelection(checked) {
@@ -56,7 +57,9 @@
       }
 
       function updateSelection() {
-         applySelected.disabled = !changes.some(change => change.checkbox.checked);
+         const count = changes.filter(change => change.checkbox.checked).length;
+         applySelected.disabled = count === 0;
+         applySelected.textContent = `Apply selected (${count})`;
       }
       document.getElementById('recipe-review-select-all').addEventListener('click', () => setSelection(true));
       document.getElementById('recipe-review-select-none').addEventListener('click', () => setSelection(false));
@@ -82,7 +85,7 @@
          const textChanges = instructions ? window.recipeTextChanges(editor, source, instructions)
             .map(change => ({...change, text: true})) : [];
          const photos = images.filter(image => !image.dispatched).map(image => ({
-            label: image.label, before: 'Not attached', after: 'Attach to draft (home only)',
+            label: image.label, before: 'Not attached', after: 'Attach to this recipe · Home only',
             image: image.url, apply: image.attach,
          }));
          renderGroup('Ingredients', ingredientChanges(recipe.lines));
@@ -98,7 +101,7 @@
             comparison.append(renderValue('Current', editor.hidden ? source.value : editor.innerText),
                renderValue('Source', instructions));
             context.append(summary, comparison);
-            groups.lastElementChild.append(context);
+            groups.lastElementChild.querySelector('legend').after(context);
          }
          renderGroup('Photos', photos);
          if (!changes.length) {
@@ -109,7 +112,7 @@
          updateSelection();
          panel.hidden = false;
          document.getElementById('recipe-review-heading').focus();
-         status.textContent = 'Choose what to apply. Nothing is saved until you save the recipe.';
+         status.textContent = `${changes.length} suggested change${changes.length === 1 ? '' : 's'}.`;
       }
 
       function scalarChanges(recipe, labels, pasted) {
@@ -158,10 +161,13 @@
             if (!key || seen.has(key)) continue;
             seen.add(key);
             const measure = importedMeasure(line);
-            const proposedAmount = measure.measured ? `${measure.amount} ${measure.unit}` : 'Amount unknown';
+            const proposedAmount = measure.measured ? formatMeasure(measure.amount, measure.unit) : 'Amount unknown';
             const matches = existing.get(key);
             if (!matches) {
-               suggestions.push({label: name, before: 'Not in draft',
+               const saved = resolveIngredientName(name);
+               const nearby = relatedRows(key, existing);
+               suggestions.push({label: `Add ${name}`, ingredient: true, saved, possibleOverlap: nearby.length > 0,
+                  before: nearby.length ? `${nearby.join('; ')}. Adding keeps both.` : 'Not in this recipe',
                   after: [proposedAmount, measure.comment].filter(Boolean).join(' — '),
                   apply: () => addIngredient(name, measure)});
                continue;
@@ -177,8 +183,9 @@
             if (sameAmount && sameUnit) continue;
             // Do not overwrite a partially entered measure to fill its other field.
             if ((!current && unit.value && !sameUnit) || (current && !unit.value && !sameAmount)) continue;
-            const currentMeasure = [current, unit.value ? unit.selectedOptions[0]?.text : ''].filter(Boolean).join(' ');
-            suggestions.push({label: `${row.querySelector('[data-ingredient-name]').value.trim()} — amount`,
+            const currentMeasure = formatMeasure(current, unit.value ? unit.selectedOptions[0]?.text : '');
+            const rowName = row.querySelector('[data-ingredient-name]').value.trim();
+            suggestions.push({label: `${rowName} — change amount`, ingredient: true, saved: resolveIngredientName(rowName), inRecipe: true,
                before: currentMeasure || 'Amount unknown', after: proposedAmount, apply() {
                   if (unknown.checked) {
                      unknown.checked = false;
@@ -189,6 +196,21 @@
                }});
          }
          return suggestions;
+      }
+
+      // Point out likely substitutions, without silently treating them as equivalent.
+      function relatedRows(key, existing) {
+         const tokens = value => value.replace(/\bskim\b/g, 'nonfat').split(' ');
+         const terms = tokens(key);
+         const nearby = [];
+         for (const [other, entries] of existing) {
+            const words = tokens(other);
+            const common = terms.filter(word => words.includes(word));
+            if (common.length < 2 || common.length < Math.max(terms.length, words.length) * 0.65) continue;
+            for (const entry of entries)
+               nearby.push(entry.querySelector('[data-ingredient-name]').value.trim());
+         }
+         return nearby;
       }
 
       function renderGroup(name, items) {
@@ -207,12 +229,27 @@
             row.className = 'recipe-review-change';
             checkbox.type = 'checkbox';
             label.textContent = change.label;
+            if (change.text && change.before && change.after) {
+               const from = change.before.slice(change.beforeStart, change.beforeEnd);
+               const to = change.after.slice(change.afterStart, change.afterEnd);
+               if (from && to && from.length + to.length < 40)
+                  label.textContent += `: “${from}” → “${to}”`;
+            }
             comparison.className = 'recipe-review-comparison';
             comparison.append(
-               renderValue('Current', change.before, change.beforeStart, change.beforeEnd),
-               renderValue('Suggested', change.after, change.afterStart, change.afterEnd),
+               renderValue(change.possibleOverlap ? 'Similar in this recipe' : 'Current', change.before, change.beforeStart, change.beforeEnd),
+               renderValue(change.possibleOverlap ? 'Add separately' : 'Suggested', change.after, change.afterStart, change.afterEnd),
             );
             content.append(label);
+            if (change.ingredient) {
+               const note = document.createElement('span');
+               note.className = 'recipe-review-ingredient-status';
+               if (change.saved) note.classList.add('recipe-review-existing');
+               note.textContent = (change.inRecipe ? 'Already in this recipe. ' : '') + (change.saved
+                  ? `Uses “${change.saved}” from your ingredient library.`
+                  : 'New to your ingredient library. Created on save.');
+               content.append(note);
+            }
             if (change.image) {
                const image = document.createElement('img');
                image.src = change.image;
@@ -225,6 +262,11 @@
             changes.push({...change, checkbox});
          }
          groups.append(group);
+      }
+
+      function formatMeasure(amount, unit) {
+         if (ingredientAmount(amount) === 1) unit = ({cups: 'cup', lbs: 'lb'})[unit] || unit;
+         return [amount, unit].filter(Boolean).join(' ');
       }
 
       function renderValue(label, value, start, end) {

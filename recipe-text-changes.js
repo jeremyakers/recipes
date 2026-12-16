@@ -182,8 +182,9 @@
    }
 
    function preview(text, start, end) {
-      const from = Math.max(0, start - 24);
-      const to = Math.min(text.length, end + 24);
+      const from = start > 65 ? text.lastIndexOf(' ', start - 54) + 1 : 0;
+      const boundary = text.indexOf(' ', end + 54);
+      const to = boundary < 0 ? text.length : boundary;
       const prefix = from ? '…' : '';
       return [prefix + text.slice(from, to) + (to < text.length ? '…' : ''),
          start - from + prefix.length, end - from + prefix.length];
@@ -290,7 +291,8 @@
                const afterPart = after.slice(nextStart, nextEnd);
                if (beforePart === afterPart) return;
                const [first, last] = sameEdges(beforePart, afterPart);
-               addChange('Edit instructions', line.text, start, end, after, nextStart, nextEnd,
+               const step = after.match(/^\s*(\d+)[.,:)]?\s+/)?.[1];
+               addChange(step ? `Step ${step}` : `Instruction ${i + 1}`, line.text, start, end, after, nextStart, nextEnd,
                   () => replace(line, start + first, end - last, afterPart.slice(first, afterPart.length - last)));
             });
          }
