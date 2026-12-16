@@ -242,8 +242,17 @@
                   }});
                continue;
             }
-            if (matches.length !== 1 || !measure.measured) continue;
+            if (matches.length !== 1) continue;
             const [row] = matches;
+            const details = rowDetails(row);
+            const note = window.slicedNote(name, details.name, details.note);
+            if (note !== details.note) {
+               suggestions.push({label: `${details.name} — add preparation note`, ingredient: true,
+                  saved: resolveIngredientName(details.name), noteOnly: true,
+                  current: [details], imported: {...imported, note: 'sliced'},
+                  apply() { row.querySelector('[data-ingredient-comment]').value = note; }});
+            }
+            if (!measure.measured) continue;
             const amount = row.querySelector('[data-ingredient-amount]');
             const unit = row.querySelector('[data-ingredient-unit]');
             const unknown = row.querySelector('[data-ingredient-unmeasured]');
@@ -345,7 +354,8 @@
                const note = document.createElement('span');
                note.className = 'recipe-review-ingredient-status';
                if (change.saved) note.classList.add('recipe-review-existing');
-               note.textContent = (change.inRecipe ? 'Only the amount changes. ' : '') + (change.saved
+               note.textContent = change.noteOnly ? 'Same ingredient. Only the preparation note changes.'
+                  : (change.inRecipe ? 'Only the amount changes. ' : '') + (change.saved
                   ? `Uses “${change.saved}” from your ingredient library.`
                   : 'New to your ingredient library. Created only if added and saved.');
                content.append(note);

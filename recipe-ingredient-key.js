@@ -25,12 +25,20 @@
       const rotated = segments.length > 1 ?
          segments.slice(1).join(' ').trim() + ' ' + segments[0].trim() : text;
       const words = rotated.replace(punctuation, ' ').trim().split(/\s+/).filter(Boolean);
-      const key = words.map(singular).join(' ');
+      const tokens = words.map(singular);
+      // Slicing is a preparation note, not a change in preservation or sweetening.
+      const key = tokens.filter(word => word !== 'sliced' || !tokens.includes('frozen')).join(' ');
       // A whole egg is distinct from whites, yolks and egg substitutes.
       if (key === 'whole egg') return 'egg';
       if (key === 'white egg' && segments.length === 2) return 'egg white';
       return key;
    }
 
-   Object.assign(window, {recipeIngredientKey});
+   function slicedNote(imported, existing, comment) {
+      if (!/\bsliced\b/i.test(imported) || !/\bfrozen\b/i.test(imported)
+          || /\bsliced\b/i.test(existing) || /\bsliced\b/i.test(comment)) return comment;
+      return [comment, 'sliced'].filter(Boolean).join(' — ');
+   }
+
+   Object.assign(window, {recipeIngredientKey, slicedNote});
 }());

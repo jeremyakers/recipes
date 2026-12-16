@@ -41,6 +41,14 @@
       same(['egg whites', 'Egg, white']);
       same(['Potatoes', 'potato']);
       same(['Peaches', 'peach']);
+      const saved = 'Strawberries, frozen, unsweetened';
+      const imported = 'frozen sliced unsweetened strawberries';
+      same([saved, imported, 'Frozen unsweetened sliced strawberries']);
+      different([saved, 'frozen sliced sweetened strawberries', 'fresh sliced strawberries',
+         'frozen unsweetened raspberries', 'frozen whole unsweetened strawberries']);
+      equal(slicedNote(imported, saved, 'thawed'), 'thawed — sliced');
+      equal(slicedNote(imported, saved, 'thinly sliced'), 'thinly sliced');
+      equal(slicedNote(imported, imported, ''), '');
       equal(key('Granola Bars'), key('granola bar'));
 
       // Different foods and qualifiers must never merge.

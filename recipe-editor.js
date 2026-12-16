@@ -691,10 +691,11 @@
       }
 
       function fillImportedRow(row, name, {amount, unitId, measured, comment}) {
-         row.querySelector('[data-ingredient-name]').value = resolveIngredientName(name) || name;
+         const ingredient = resolveIngredientName(name) || name;
+         row.querySelector('[data-ingredient-name]').value = ingredient;
          row.querySelector('[data-ingredient-amount]').value = measured ? amount : '';
          row.querySelector('[data-ingredient-unit]').value = measured ? unitId : '';
-         row.querySelector('[name$="[comment]"]').value = comment;
+         row.querySelector('[name$="[comment]"]').value = window.slicedNote(name, ingredient, comment);
          row.querySelector('[data-ingredient-unmeasured]').checked = !measured;
          prepareRow(row);
       }
