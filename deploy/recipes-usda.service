@@ -1,0 +1,8 @@
+[Unit]
+Description=Refresh the local USDA FoodData Central catalog
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/recipes-usda.env
+ExecStart=/usr/bin/python3 -I ${USDA_UPDATER} --database ${RECIPES_USDA_DATABASE}
+Nice=10

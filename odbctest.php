@@ -1,12 +1,12 @@
 <?php
-   require "header.inc";
+if (PHP_SAPI !== 'cli') {
+   http_response_code(404);
+   exit;
+}
 
-   $query = "SELECT * FROM categories";
-   $result = dbquery($query, $dbh);
+require __DIR__ . '/header.php';
 
-   while(($row = db_fetch_array($result)))
-   {
-      echo 'ID: ' . $row['id'] . ', name: ' . $row['name'] . "\n";
-   }
-   echo "Finished.\n";
-?>
+$result = dbquery('SELECT id, name FROM categories', $dbh);
+foreach ($result as $row)
+   echo 'ID: ' . $row['id'] . ', name: ' . $row['name'] . "\n";
+echo "Finished.\n";

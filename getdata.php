@@ -1,50 +1,114 @@
 <?php
-require "header.inc";
+$json = ($_GET['format'] ?? '') === 'json';
+if ($json) {
+   header('Content-Type: application/json; charset=utf-8');
+   // The shared bootstrap and editor check can end the request with a plain-text error.
+   ob_start(static function ($body) {
+      if ($body === '')
+         return '';
+      $error = http_response_code() === 403
+         ? 'Editing is available only on the home network.'
+         : 'Recipe lookup is temporarily unavailable.';
+      return json_encode(['error' => $error]);
+   });
+}
+require __DIR__ . '/header.php';
+require_editor();
+if ($json)
+   ob_end_clean();
 
-$query = request_value('query', '', $_GET);
-$fdc_id = request_int('fdc_id', 0, $_GET);
-$foods = array();
-$food = false;
+require_once __DIR__ . '/usda.php';
 
-if($fdc_id)
-{
-   $food = usda_get_food($fdc_id);
+$query = $_GET['query'] ?? '';
+$fdcId = $_GET['fdc_id'] ?? '';
+$response = [];
+$status = 200;
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
+   header('Allow: GET');
+   $status = 405;
+   $response = ['error' => 'Use GET to look up USDA foods.'];
+} elseif (!is_string($query) || !is_string($fdcId)
+   || ($fdcId !== '' && !preg_match('/\A0*[1-9][0-9]*\z/', $fdcId))) {
+   $status = 400;
+   $response = ['error' => 'Enter a search term or a valid FoodData Central ID.'];
+} elseif ($fdcId !== '' || trim($query) !== '') {
+   $key = usda_api_key();
+   if (usda_catalog_available()) {
+      try {
+         if ($fdcId !== '') {
+            $id = (int) $fdcId;
+            $entry = usda_catalog([], [$id])['foods'][$id] ?? null;
+            if ($entry && ($food = usda_food_details($entry)))
+               $response = ['food' => $food + ['fdcId' => $id], 'source' => 'local'];
+            else {
+               $status = 404;
+               $response = ['error' => 'This food is not in the current USDA release. Search again.'];
+            }
+         } else {
+            $response = ['foods' => usda_catalog([trim($query)])['results'][0], 'source' => 'local'];
+         }
+      } catch (RuntimeException $e) {
+         $status = 503;
+         $response = ['error' => 'The local USDA catalog is unavailable. Try again later or enter nutrition manually.'];
+      }
+   } elseif (!$key) {
+      $status = 503;
+      $response = ['error' => 'USDA lookup is not configured. Enter nutrition manually.'];
+   } elseif ($fdcId !== '') {
+      $data = usda_request('food/' . ltrim($fdcId, '0'), [], $key);
+      $food = $data !== null ? usda_food_details($data) : null;
+      if ($food !== null)
+         $response = ['food' => $food];
+   } else {
+      $data = usda_request('foods/search', ['query' => trim($query), 'pageSize' => 10], $key);
+      $foods = $data !== null ? usda_search_results($data) : null;
+      if ($foods !== null)
+         $response = ['foods' => $foods];
+   }
+   if (!$response) {
+      $status = 502;
+      $response = ['error' => 'Could not retrieve USDA data. Check the food ID or try again later.'];
+   }
+} elseif ($json) {
+   $status = 400;
+   $response = ['error' => 'Enter a search term or a FoodData Central ID.'];
 }
-elseif($query)
-   $foods = usda_search_foods($query);
+
+http_response_code($status);
+if ($json) {
+   echo json_encode($response, JSON_INVALID_UTF8_SUBSTITUTE);
+   exit;
+}
+
+ui_start('USDA FoodData Central Lookup', 'ingredients');
 ?>
-<HTML>
-<HEAD>
-<TITLE>USDA FoodData Central Lookup</TITLE>
-</HEAD>
-<BODY>
-<FORM METHOD="GET">
-<INPUT TYPE="TEXT" NAME="query" SIZE=100 VALUE="<?php echo h($query)?>"><BR>
-<INPUT TYPE="SUBMIT" NAME="submit" VALUE="Submit">
-</FORM>
-<?php
-if(!usda_api_key())
-   echo "USDA lookup is not configured. Add `usda_api_key` to your local config file.<BR>";
-elseif($food)
-{
-   $nutrients = usda_extract_nutrients($food);
-   echo "Description: " . h($food['description']) . "<BR>\n";
-   echo "Serving size: " . h(isset($food['servingSize']) ? $food['servingSize'] : 100) . "<BR>\n";
-   echo "Calories: " . h($nutrients['calories']) . "<BR>\n";
-   echo "Carbs: " . h($nutrients['carbs']) . "<BR>\n";
-   echo "Fiber: " . h($nutrients['fiber']) . "<BR>\n";
-   echo "Fat: " . h($nutrients['fat']) . "<BR>\n";
-   echo "Protein: " . h($nutrients['protein']) . "<BR>\n";
-}
-elseif($query && $foods && isset($foods['foods']))
-{
-   echo "<TABLE BORDER=1 CELLPADDING=5>";
-   foreach($foods['foods'] as $item)
-      echo "<TR><TD><A HREF=\"?fdc_id=" . h($item['fdcId']) . "\">" . h($item['description']) . "</A></TD></TR>";
-   echo "</TABLE>";
-}
-elseif($query)
-   echo "No USDA matches found.<BR>";
-?>
-</BODY>
-</HTML>
+<h1>USDA FoodData Central Lookup</h1>
+<form method="get">
+   <label class="field">Search foods <input type="search" name="query" value="<?= h(is_string($query) ? $query : '') ?>"></label>
+   <button type="submit">Search</button>
+</form>
+<?php if (isset($response['error'])): ?>
+   <p><?= h($response['error']) ?></p>
+<?php elseif (isset($response['food'])): ?>
+   <h2><?= h($response['food']['description']) ?></h2>
+   <dl>
+      <?php foreach (['serving_size' => 'Serving size (g)', 'calories' => 'Calories (kcal)', 'carbs' => 'Carbs (g)',
+         'fat' => 'Fat (g)', 'protein' => 'Protein (g)', 'fiber' => 'Fiber (g)', 'ounces_cup' => 'Weight per cup (oz)'] as $field => $label): ?>
+         <dt><?= h($label) ?></dt>
+         <dd><?= h($response['food'][$field] ?? 'Not available') ?></dd>
+      <?php endforeach ?>
+   </dl>
+<?php elseif (isset($response['foods'])): ?>
+   <?php if ($response['foods']): ?>
+      <ul>
+         <?php foreach ($response['foods'] as $item): ?>
+            <li><a href="?fdc_id=<?= h($item['fdcId']) ?>"><?= h($item['description']) ?></a>
+               <?php if (isset($item['brandOwner'])): ?> (<?= h($item['brandOwner']) ?>)<?php endif ?>
+            </li>
+         <?php endforeach ?>
+      </ul>
+   <?php else: ?>
+      <p>No USDA matches found.</p>
+   <?php endif ?>
+<?php endif ?>
+<?php ui_end(); ?>

@@ -1,0 +1,80 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Recipe ingredient key tests</title>
+<pre id="result">Running</pre>
+<script src="../recipe-ingredient-key.js"></script>
+<script>
+   const result = document.getElementById('result');
+   const key = recipeIngredientKey;
+   function equal(actual, expected) {
+      if (actual !== expected)
+         throw new Error(`Expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+   }
+   function same(names) {
+      // Every spelling must share one key, whatever the first name is.
+      names.forEach(name => equal(key(name), key(names[0])));
+   }
+   function different(list) {
+      // All keys pairwise distinct: no two of these are the same food.
+      list.forEach(a => list.forEach(b => {
+         if (a !== b && key(a) === key(b))
+            throw new Error(`'${a}' and '${b}' should not share a key`);
+      }));
+   }
+
+   try {
+      // Case, spacing, punctuation and hyphens are formatting only.
+      same(['whole-wheat flour', 'Whole Wheat Flour', 'Flour, whole wheat']);
+      same(['low-fat buttermilk', 'Lowfat Buttermilk', 'Buttermilk, Lowfat']);
+      same(['Salt', 'salt', ' SALT ', 'Salt!']);
+      same(['extra-virgin olive oil', 'Extra  Virgin Olive Oil.']);
+      same(['Crème Fraîche', 'creme fraiche']);
+      same(['Salt & pepper', 'salt and pepper']);
+      same(['Butter, unsalted', 'unsalted butter']);
+
+      // Comma rotation and the standard plural endings.
+      same(['Bell peppers', 'bell pepper', 'peppers, bell']);
+      same(['Tomatoes', 'tomato']);
+      same(['Cherries', 'cherry']);
+      same(['Eggs', 'egg']);
+      same(['Eggs', 'Egg, whole', 'whole egg']);
+      same(['egg whites', 'Egg, white']);
+      same(['Potatoes', 'potato']);
+      same(['Peaches', 'peach']);
+      const saved = 'Strawberries, frozen, unsweetened';
+      const imported = 'frozen sliced unsweetened strawberries';
+      same([saved, imported, 'Frozen unsweetened sliced strawberries']);
+      different([saved, 'frozen sliced sweetened strawberries', 'fresh sliced strawberries',
+         'frozen unsweetened raspberries', 'frozen whole unsweetened strawberries']);
+      equal(slicedNote(imported, saved, 'thawed'), 'thawed — sliced');
+      equal(slicedNote(imported, saved, 'thinly sliced'), 'thinly sliced');
+      equal(slicedNote(imported, imported, ''), '');
+      equal(key('Granola Bars'), key('granola bar'));
+
+      // Different foods and qualifiers must never merge.
+      different([
+         'egg', 'Egg Substitute', 'egg whites', 'egg yolk',
+         'sugar', 'Ideal Sweetner',
+         'red bell peppers', 'yellow bell peppers',
+         'wheat flour', 'whole wheat flour',
+         'baking soda', 'baking powder',
+         'mixed berries', 'strawberries',
+         'milk', 'whole milk',
+         'low-fat yogurt', 'yogurt', 'low sodium soy sauce', 'soy sauce',
+         'buttermilk', 'lowfat buttermilk', '牛奶', '豆奶',
+         'onion', 'onion powder',
+         'corn', 'corn oil',
+      ]);
+
+      // Deterministic, empty and non-string input.
+      equal(key('Olive Oil'), key('Olive Oil'));
+      equal(key(''), '');
+      equal(key(null), '');
+      equal(key(42), '');
+
+      result.textContent = 'PASS';
+   } catch (error) {
+      result.textContent = `FAIL: ${error.message}`;
+      throw error;
+   }
+</script>

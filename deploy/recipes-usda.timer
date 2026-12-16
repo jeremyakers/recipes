@@ -1,0 +1,9 @@
+[Unit]
+Description=Check monthly for a new USDA FoodData Central release
+
+[Timer]
+OnCalendar=*-*-01 04:15:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
