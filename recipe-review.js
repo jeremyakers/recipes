@@ -88,7 +88,8 @@
             label: image.label, before: 'Not attached', after: 'Attach to this recipe · Home only',
             image: image.url, apply: image.attach,
          }));
-         renderGroup('Ingredients', ingredientChanges(recipe.lines));
+         renderCurrentIngredients();
+         renderGroup('Suggested ingredient changes', ingredientChanges(recipe.lines));
          renderGroup('Recipe details', recipeDetails);
          renderGroup('Nutrition per serving', scalarChanges(recipe, nutrition, pasted));
          renderGroup('Instructions', textChanges);
@@ -104,15 +105,48 @@
             groups.lastElementChild.querySelector('legend').after(context);
          }
          renderGroup('Photos', photos);
-         if (!changes.length) {
-            status.textContent = 'No changes suggested. Your draft is unchanged.';
-            return;
-         }
+         for (const control of panel.querySelectorAll('#review-guide, #review-selection, .recipe-review-apply'))
+            control.hidden = !changes.length;
          reviewedDraft = draft;
          updateSelection();
          panel.hidden = false;
          document.getElementById('recipe-review-heading').focus();
-         status.textContent = `${changes.length} suggested change${changes.length === 1 ? '' : 's'}.`;
+         status.textContent = changes.length ? `${changes.length} suggested change${changes.length === 1 ? '' : 's'}.`
+            : 'No changes suggested. Your draft is unchanged.';
+      }
+
+      function rowDetails(row) {
+         const unit = row.querySelector('[data-ingredient-unit]');
+         const amount = row.querySelector('[data-ingredient-amount]').value.trim();
+         return {
+            name: row.querySelector('[data-ingredient-name]').value.trim(),
+            measure: row.querySelector('[data-ingredient-unmeasured]').checked ? 'Amount unknown'
+               : formatMeasure(amount, unit.value ? unit.selectedOptions[0].text : '') || 'Amount unknown',
+            note: row.querySelector('[data-ingredient-comment]').value.trim(),
+         };
+      }
+
+      function renderCurrentIngredients() {
+         const current = document.getElementById('review-current');
+         const list = current.querySelector('ul');
+         list.replaceChildren();
+         for (const row of rows.children) {
+            const {name, measure, note} = rowDetails(row);
+            if (!name) continue;
+            const item = document.createElement('li');
+            const quantity = document.createElement('strong');
+            quantity.textContent = measure;
+            item.append(name, quantity);
+            if (note) {
+               const comment = document.createElement('small');
+               comment.textContent = note;
+               item.append(comment);
+            }
+            list.append(item);
+         }
+         current.querySelector('summary').textContent = list.children.length
+            ? `Already in this recipe (${list.children.length})` : 'No ingredients in this recipe yet';
+         current.open = true;
       }
 
       function scalarChanges(recipe, labels, pasted) {
@@ -207,8 +241,10 @@
             const words = tokens(other);
             const common = terms.filter(word => words.includes(word));
             if (common.length < 2 || common.length < Math.max(terms.length, words.length) * 0.65) continue;
-            for (const entry of entries)
-               nearby.push(entry.querySelector('[data-ingredient-name]').value.trim());
+            for (const entry of entries) {
+               const {name, measure} = rowDetails(entry);
+               nearby.push(`${name} — ${measure}`);
+            }
          }
          return nearby;
       }

@@ -85,7 +85,7 @@ function ui_start($title, $active, $extraCss = null)
       <?php if (in_array($extraCss, ['recipe-editor.css', 'browse.css'], true)): ?>
          <link rel="stylesheet" href="recipe-photos.css">
       <?php endif ?>
-      <?php if ($extraCss): ?><link rel="stylesheet" href="<?= h($extraCss) ?>"><?php endif ?>
+      <?php if ($extraCss): ?><link rel="stylesheet" href="<?= h($extraCss) ?>?v=<?= filemtime(__DIR__ . '/' . $extraCss) ?>"><?php endif ?>
    </head>
    <body<?= in_array($extraCss, ['recipe-editor.css', 'ingredient.css'], true) && usda_catalog_available() && recipe_import_endpoint() ? ' data-qwen-usda' : '' ?>>
    <header class="masthead">

@@ -146,6 +146,19 @@
 
 #recipe-review { margin-top: 8px; }
 #recipe-review h2 { margin: 0; }
+#review-current { background: #f5f5f2; padding: 0 12px; border-radius: 8px; }
+#review-current ul { padding: 0 0 8px; margin: 0; }
+#review-current li {
+   display: grid;
+   grid-template-columns: minmax(0, 1fr) fit-content(42%);
+   gap: 0 12px;
+   padding: 6px 0;
+   border-top: 1px solid var(--line);
+   font-size: .9rem;
+   overflow-wrap: anywhere;
+}
+#review-current strong { text-align: right; font-variant-numeric: tabular-nums; }
+#review-current small { grid-column: 1 / -1; }
 #recipe-review .actions { gap: 6px; }
 #recipe-review .button { padding: 6px 10px; }
 

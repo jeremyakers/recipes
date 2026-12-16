@@ -291,9 +291,13 @@ ui_start($title, 'recipes', 'recipe-editor.css');
             </aside>
             <?php if ($recipeid) { ?>
                <section id="recipe-review" aria-labelledby="recipe-review-heading" hidden>
-                  <h2 id="recipe-review-heading" tabindex="-1">Suggested changes</h2>
-                  <p>Check what you want, tap <strong>Apply selected</strong>, then <strong>Save recipe</strong>. Apply all includes unchecked changes and photos.</p>
-                  <div class="actions">
+                  <h2 id="recipe-review-heading" tabindex="-1">Recipe review</h2>
+                  <details id="review-current" open>
+                     <summary></summary>
+                     <ul></ul>
+                  </details>
+                  <p id="review-guide">Check what you want, tap <strong>Apply selected</strong>, then <strong>Save recipe</strong>. Apply all includes unchecked changes and photos.</p>
+                  <div class="actions" id="review-selection">
                      <button type="button" class="button" id="recipe-review-select-all">Select all</button>
                      <button type="button" class="button" id="recipe-review-select-none">Select none</button>
                   </div>
@@ -498,14 +502,14 @@ ui_start($title, 'recipes', 'recipe-editor.css');
    'ingredients' => $ingredientData, 'units' => $unitData, 'savedRows' => $savedRows,
    'savedServings' => $stored['servings'] ?? null,
 ], JSON_HEX_TAG | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR) ?></script>
-<script src="recipe-ingredient-key.js" defer></script>
+<script src="recipe-ingredient-key.js?v=<?= filemtime(__DIR__ . '/recipe-ingredient-key.js') ?>" defer></script>
 <script src="recipe-scale.js" defer></script>
 <?php if ($importAvailable && $recipeid) { ?>
-<script src="recipe-text-changes.js" defer></script>
-<script src="recipe-review.js" defer></script>
+<script src="recipe-text-changes.js?v=<?= filemtime(__DIR__ . '/recipe-text-changes.js') ?>" defer></script>
+<script src="recipe-review.js?v=<?= filemtime(__DIR__ . '/recipe-review.js') ?>" defer></script>
 <?php } ?>
 <?php if ($matchingAvailable) { ?><script src="recipe-matches.js" defer></script><?php } ?>
-<script src="recipe-editor.js" defer></script>
+<script src="recipe-editor.js?v=<?= filemtime(__DIR__ . '/recipe-editor.js') ?>" defer></script>
 <script src="recipe-photos.js" defer></script>
 <?php if ($usdaAvailable) { ?><script src="usda.js" defer></script><?php } ?>
 <?php ui_end(); ?>
