@@ -296,13 +296,14 @@ ui_start($title, 'recipes', 'recipe-editor.css');
                      <summary></summary>
                      <ul></ul>
                   </details>
-                  <p id="review-guide">Check what you want, tap <strong>Apply selected</strong>, then <strong>Save recipe</strong>. Apply all includes unchecked changes and photos.</p>
+                  <p id="review-guide">Choose changes, tap <strong>Apply selected</strong>, then <strong>Save recipe</strong>. Apply all includes unchecked items and photos, but respects <strong>Keep existing</strong>.</p>
                   <div class="actions" id="review-selection">
                      <button type="button" class="button" id="recipe-review-select-all">Select all</button>
                      <button type="button" class="button" id="recipe-review-select-none">Select none</button>
                   </div>
                   <div id="recipe-review-groups"></div>
                   <div class="actions recipe-review-apply">
+                     <p id="review-conflict" role="alert" tabindex="-1"></p>
                      <button type="button" class="button primary" id="recipe-review-apply-selected">Apply selected to draft</button>
                      <button type="button" class="button" id="recipe-review-apply-all">Apply all</button>
                   </div>

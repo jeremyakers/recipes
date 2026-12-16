@@ -301,6 +301,11 @@
       const review = importPanel.dataset.hasRecipe === '1' ? window.setupRecipeReview({
          form, rows, editor, source, start, status, clean, nameKey, decimal, ingredientAmount, importedMeasure,
          addIngredient: (name, measure) => fillImportedRow(blankIngredientRow() || appendRow(), name, measure),
+         replaceIngredient(row, name, measure) {
+            const replacement = appendRow();
+            fillImportedRow(replacement, name, measure);
+            row.replaceWith(replacement);
+         },
          prepareRow, resolveIngredientName,
          setCategory: value => { category.value = value; categorySet = true; },
          afterApply: () => { refreshEstimates(); refreshInstructionsButton(); },

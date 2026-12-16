@@ -192,6 +192,10 @@
 }
 
 .recipe-review-change + .recipe-review-change { border-top: 1px solid var(--line); }
+.recipe-review-change.review-overlap { grid-template-columns: minmax(0, 1fr); }
+.review-overlap select { min-width: 0; }
+#review-conflict { width: 100%; color: var(--danger); }
+#review-conflict:empty { display: none; }
 .recipe-review-change img { display: block; width: 60px; height: 48px; object-fit: contain; }
 
 .recipe-review-comparison {

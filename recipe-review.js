@@ -5,7 +5,7 @@
 
    window.setupRecipeReview = function ({
       form, rows, editor, source, start, status, clean, nameKey, decimal, ingredientAmount, importedMeasure,
-      addIngredient, prepareRow, setCategory, afterApply, resolveIngredientName,
+      addIngredient, replaceIngredient, prepareRow, setCategory, afterApply, resolveIngredientName,
    }) {
       const panel = document.getElementById('recipe-review');
       const groups = document.getElementById('recipe-review-groups');
@@ -40,24 +40,49 @@
 
       function apply(all) {
          checkDraft();
-         const selected = changes.filter(change => all || change.checkbox.checked);
+         const selected = changes.filter(change => chosen(change, all));
          if (!selected.length) return;
+         const targets = new Set();
+         for (const change of selected) {
+            const target = change.choice ? change.nearby[change.choice.value] : change.target;
+            if (!target) continue;
+            if (targets.has(target)) {
+               const conflict = document.getElementById('review-conflict');
+               conflict.textContent = `Choose just one change for ${rowDetails(target).name}, then use Apply selected. Nothing was applied.`;
+               conflict.focus();
+               return;
+            }
+            targets.add(target);
+         }
          invalidate(false);
          // Edits to the instructions use positions in the original draft.
          selected.filter(change => change.text).reverse().forEach(change => change.apply());
-         selected.filter(change => !change.text).forEach(change => change.apply());
+         selected.filter(change => !change.text).forEach(change => change.apply(change.choice?.value));
          afterApply();
          status.textContent = `${selected.length} change${selected.length === 1 ? '' : 's'} applied. Check the recipe below, then tap Save recipe.`;
          status.scrollIntoView({block: 'nearest'});
       }
 
+      function chosen(change, all) {
+         return change.choice ? change.choice.value !== 'keep' : all || change.checkbox.checked;
+      }
+
       function setSelection(checked) {
-         changes.forEach(change => { change.checkbox.checked = checked; });
+         changes.forEach(change => {
+            if (change.choice) {
+               if (!checked) {
+                  change.choice.value = 'keep';
+                  change.choice.dispatchEvent(new Event('change'));
+               }
+            } else change.checkbox.checked = checked;
+         });
          updateSelection();
       }
 
       function updateSelection() {
-         const count = changes.filter(change => change.checkbox.checked).length;
+         document.getElementById('review-conflict').textContent = '';
+         const count = changes.filter(change => chosen(change, false)).length;
+         document.getElementById('recipe-review-apply-all').disabled = !changes.some(change => chosen(change, true));
          applySelected.disabled = count === 0;
          applySelected.textContent = `Apply selected (${count})`;
       }
@@ -200,10 +225,16 @@
             if (!matches) {
                const saved = resolveIngredientName(name);
                const nearby = relatedRows(key, existing);
-               suggestions.push({label: `Add ${name}`, ingredient: true, saved, possibleOverlap: nearby.length > 0,
-                  before: nearby.length ? `${nearby.join('; ')}. Adding keeps both.` : 'Not in this recipe',
+               suggestions.push({label: nearby.length ? name : `Add ${name}`, ingredient: true, saved, nearby,
+                  before: nearby.length ? nearby.map(row => {
+                     const current = rowDetails(row);
+                     return `${current.name} — ${current.measure}`;
+                  }).join('; ') : 'Not in this recipe',
                   after: [proposedAmount, measure.comment].filter(Boolean).join(' — '),
-                  apply: () => addIngredient(name, measure)});
+                  apply(value) {
+                     if (!nearby.length || value === 'add') addIngredient(name, measure);
+                     else replaceIngredient(nearby[value], name, measure);
+                  }});
                continue;
             }
             if (matches.length !== 1 || !measure.measured) continue;
@@ -220,7 +251,7 @@
             const currentMeasure = formatMeasure(current, unit.value ? unit.selectedOptions[0]?.text : '');
             const rowName = row.querySelector('[data-ingredient-name]').value.trim();
             suggestions.push({label: `${rowName} — change amount`, ingredient: true, saved: resolveIngredientName(rowName), inRecipe: true,
-               before: currentMeasure || 'Amount unknown', after: proposedAmount, apply() {
+               before: currentMeasure || 'Amount unknown', after: proposedAmount, target: row, apply() {
                   if (unknown.checked) {
                      unknown.checked = false;
                      prepareRow(row);
@@ -241,10 +272,7 @@
             const words = tokens(other);
             const common = terms.filter(word => words.includes(word));
             if (common.length < 2 || common.length < Math.max(terms.length, words.length) * 0.65) continue;
-            for (const entry of entries) {
-               const {name, measure} = rowDetails(entry);
-               nearby.push(`${name} — ${measure}`);
-            }
+            nearby.push(...entries);
          }
          return nearby;
       }
@@ -273,8 +301,8 @@
             }
             comparison.className = 'recipe-review-comparison';
             comparison.append(
-               renderValue(change.possibleOverlap ? 'Similar in this recipe' : 'Current', change.before, change.beforeStart, change.beforeEnd),
-               renderValue(change.possibleOverlap ? 'Add separately' : 'Suggested', change.after, change.afterStart, change.afterEnd),
+               renderValue(change.nearby?.length ? 'In this recipe' : 'Current', change.before, change.beforeStart, change.beforeEnd),
+               renderValue(change.nearby?.length ? 'Imported' : 'Suggested', change.after, change.afterStart, change.afterEnd),
             );
             content.append(label);
             if (change.ingredient) {
@@ -283,7 +311,7 @@
                if (change.saved) note.classList.add('recipe-review-existing');
                note.textContent = (change.inRecipe ? 'Already in this recipe. ' : '') + (change.saved
                   ? `Uses “${change.saved}” from your ingredient library.`
-                  : 'New to your ingredient library. Created on save.');
+                  : 'New to your ingredient library. Created only if added and saved.');
                content.append(note);
             }
             if (change.image) {
@@ -293,9 +321,31 @@
                content.append(image);
             }
             content.append(comparison);
-            row.append(checkbox, content);
+            if (change.nearby?.length) {
+               const choice = document.createElement('select');
+               choice.setAttribute('aria-label', `What to do with ${change.label}`);
+               choice.add(new Option('Keep existing', 'keep'));
+               change.nearby.forEach((entry, index) => {
+                  const label = change.nearby.length === 1 ? 'Replace existing' : `Replace ${rowDetails(entry).name}`;
+                  choice.add(new Option(label, String(index)));
+               });
+               choice.add(new Option('Add separately', 'add'));
+               const effect = document.createElement('small');
+               const describe = () => {
+                  effect.textContent = choice.value === 'keep' ? 'Leave this recipe as it is for this ingredient.'
+                     : choice.value === 'add' ? 'Both ingredients will count toward nutrition.'
+                     : `Swap out ${rowDetails(change.nearby[choice.value]).name} in this recipe only.`;
+               };
+               choice.addEventListener('change', describe);
+               describe();
+               row.classList.add('review-overlap');
+               row.append(content, choice, effect);
+               changes.push({...change, choice});
+            } else {
+               row.append(checkbox, content);
+               changes.push({...change, checkbox});
+            }
             group.append(row);
-            changes.push({...change, checkbox});
          }
          groups.append(group);
       }
