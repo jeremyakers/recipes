@@ -4,7 +4,7 @@
       fiber: 'Fiber (g)', ed: 'Energy density (kcal/g)'};
 
    window.setupRecipeReview = function ({
-      form, rows, editor, source, start, status, clean, nameKey, decimal, ingredientAmount, importedMeasure,
+      form, rows, savedRows, editor, source, start, status, clean, nameKey, decimal, ingredientAmount, importedMeasure,
       addIngredient, replaceIngredient, prepareRow, setCategory, afterApply, resolveIngredientName,
    }) {
       const panel = document.getElementById('recipe-review');
@@ -13,6 +13,7 @@
       const staleMessage = 'The draft or import changed. Run review again to see updated suggestions.';
       let changes = [];
       let reviewedDraft = null;
+      let ingredientSource;
 
       function snapshot() {
          return JSON.stringify([
@@ -110,7 +111,7 @@
          const textChanges = instructions ? window.recipeTextChanges(editor, source, instructions)
             .map(change => ({...change, text: true})) : [];
          const photos = images.filter(image => !image.dispatched).map(image => ({
-            label: image.label, before: 'Not attached', after: 'Attach to this recipe · Home only',
+            label: image.label, before: 'Not attached', after: 'Attach photo · Home only',
             image: image.url, apply: image.attach,
          }));
          renderCurrentIngredients();
@@ -155,9 +156,17 @@
          const current = document.getElementById('review-current');
          const list = current.querySelector('ul');
          list.replaceChildren();
-         for (const row of rows.children) {
+         const named = Array.from(rows.children).filter(row => row.querySelector('[data-ingredient-name]').value.trim());
+         const unchanged = named.length === savedRows.length && named.every((row, i) => {
+            const saved = savedRows[i];
+            const value = field => row.querySelector(`[data-ingredient-${field}]`).value.trim();
+            return saved.name === value('name') && String(saved.amount) === value('amount')
+               && String(saved.unit) === value('unit') && (saved.comment || '').trim() === value('comment')
+               && Boolean(saved.unmeasured) === row.querySelector('[data-ingredient-unmeasured]').checked;
+         });
+         ingredientSource = unchanged ? 'Saved recipe' : 'Unsaved draft';
+         for (const row of named) {
             const {name, measure, note} = rowDetails(row);
-            if (!name) continue;
             const item = document.createElement('li');
             const quantity = document.createElement('strong');
             quantity.textContent = measure;
@@ -169,8 +178,7 @@
             }
             list.append(item);
          }
-         current.querySelector('summary').textContent = list.children.length
-            ? `Already in this recipe (${list.children.length})` : 'No ingredients in this recipe yet';
+         current.querySelector('summary').textContent = `${ingredientSource} · ${named.length} ingredient${named.length === 1 ? '' : 's'}`;
          current.open = true;
       }
 
@@ -221,16 +229,13 @@
             seen.add(key);
             const measure = importedMeasure(line);
             const proposedAmount = measure.measured ? formatMeasure(measure.amount, measure.unit) : 'Amount unknown';
+            const imported = {name, measure: proposedAmount, note: measure.comment};
             const matches = existing.get(key);
             if (!matches) {
                const saved = resolveIngredientName(name);
                const nearby = relatedRows(key, existing);
-               suggestions.push({label: nearby.length ? name : `Add ${name}`, ingredient: true, saved, nearby,
-                  before: nearby.length ? nearby.map(row => {
-                     const current = rowDetails(row);
-                     return `${current.name} — ${current.measure}`;
-                  }).join('; ') : 'Not in this recipe',
-                  after: [proposedAmount, measure.comment].filter(Boolean).join(' — '),
+               suggestions.push({label: nearby.length ? 'Similar ingredient' : `Add ${name}`, ingredient: true, saved, nearby,
+                  current: nearby.map(rowDetails), imported,
                   apply(value) {
                      if (!nearby.length || value === 'add') addIngredient(name, measure);
                      else replaceIngredient(nearby[value], name, measure);
@@ -248,10 +253,9 @@
             if (sameAmount && sameUnit) continue;
             // Do not overwrite a partially entered measure to fill its other field.
             if ((!current && unit.value && !sameUnit) || (current && !unit.value && !sameAmount)) continue;
-            const currentMeasure = formatMeasure(current, unit.value ? unit.selectedOptions[0]?.text : '');
             const rowName = row.querySelector('[data-ingredient-name]').value.trim();
             suggestions.push({label: `${rowName} — change amount`, ingredient: true, saved: resolveIngredientName(rowName), inRecipe: true,
-               before: currentMeasure || 'Amount unknown', after: proposedAmount, target: row, apply() {
+               current: [rowDetails(row)], imported, target: row, apply() {
                   if (unknown.checked) {
                      unknown.checked = false;
                      prepareRow(row);
@@ -277,6 +281,28 @@
          return nearby;
       }
 
+      function ingredientColumn(title, entries) {
+         const column = document.createElement('span');
+         const heading = document.createElement('strong');
+         heading.textContent = title;
+         column.append(heading);
+         if (!entries.length) column.append('Not listed');
+         for (const entry of entries) {
+            const line = document.createElement('span');
+            line.className = 'review-food';
+            const amount = document.createElement('b');
+            amount.textContent = entry.measure;
+            line.append(entry.name, amount);
+            if (entry.note) {
+               const note = document.createElement('small');
+               note.textContent = entry.note;
+               line.append(note);
+            }
+            column.append(line);
+         }
+         return column;
+      }
+
       function renderGroup(name, items) {
          if (!items.length) return;
          const group = document.createElement('fieldset');
@@ -300,16 +326,26 @@
                   label.textContent += `: “${from}” → “${to}”`;
             }
             comparison.className = 'recipe-review-comparison';
-            comparison.append(
-               renderValue(change.nearby?.length ? 'In this recipe' : 'Current', change.before, change.beforeStart, change.beforeEnd),
-               renderValue(change.nearby?.length ? 'Imported' : 'Suggested', change.after, change.afterStart, change.afterEnd),
+            if (change.ingredient) {
+               comparison.classList.add('review-food-comparison');
+               comparison.append(ingredientColumn(ingredientSource, change.current),
+                  ingredientColumn('Imported recipe', [change.imported]));
+               if (change.current.length === 1 && change.nearby?.length) {
+                  const same = change.current[0].measure === change.imported.measure;
+                  label.textContent = same && change.imported.measure !== 'Amount unknown'
+                     ? 'Same amount · different description' : 'Similar ingredient';
+               }
+            } else comparison.append(
+               renderValue('Current', change.before, change.beforeStart, change.beforeEnd),
+               renderValue('Suggested', change.after, change.afterStart, change.afterEnd),
             );
             content.append(label);
+            content.append(comparison);
             if (change.ingredient) {
                const note = document.createElement('span');
                note.className = 'recipe-review-ingredient-status';
                if (change.saved) note.classList.add('recipe-review-existing');
-               note.textContent = (change.inRecipe ? 'Already in this recipe. ' : '') + (change.saved
+               note.textContent = (change.inRecipe ? 'Only the amount changes. ' : '') + (change.saved
                   ? `Uses “${change.saved}” from your ingredient library.`
                   : 'New to your ingredient library. Created only if added and saved.');
                content.append(note);
@@ -320,10 +356,9 @@
                image.alt = '';
                content.append(image);
             }
-            content.append(comparison);
             if (change.nearby?.length) {
                const choice = document.createElement('select');
-               choice.setAttribute('aria-label', `What to do with ${change.label}`);
+               choice.setAttribute('aria-label', `What to do with ${change.imported.name}`);
                choice.add(new Option('Keep existing', 'keep'));
                change.nearby.forEach((entry, index) => {
                   const label = change.nearby.length === 1 ? 'Replace existing' : `Replace ${rowDetails(entry).name}`;
@@ -332,9 +367,9 @@
                choice.add(new Option('Add separately', 'add'));
                const effect = document.createElement('small');
                const describe = () => {
-                  effect.textContent = choice.value === 'keep' ? 'Leave this recipe as it is for this ingredient.'
+                  effect.textContent = choice.value === 'keep' ? `Keep ${change.current.map(item => item.name).join(' and ')} unchanged.`
                      : choice.value === 'add' ? 'Both ingredients will count toward nutrition.'
-                     : `Swap out ${rowDetails(change.nearby[choice.value]).name} in this recipe only.`;
+                     : `Replace ${change.current[choice.value].name} with ${change.imported.name}.`;
                };
                choice.addEventListener('change', describe);
                describe();

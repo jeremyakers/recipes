@@ -299,6 +299,7 @@
       let nextImage = 1;
       const unitIds = new Map(estimateData.units.map(unit => [unit.sname.trim().toLowerCase(), String(unit.id)]));
       const review = importPanel.dataset.hasRecipe === '1' ? window.setupRecipeReview({
+         savedRows: estimateData.savedRows,
          form, rows, editor, source, start, status, clean, nameKey, decimal, ingredientAmount, importedMeasure,
          addIngredient: (name, measure) => fillImportedRow(blankIngredientRow() || appendRow(), name, measure),
          replaceIngredient(row, name, measure) {
