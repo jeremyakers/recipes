@@ -1,0 +1,38 @@
+.ingredient-form > .muted { margin-top: 10px; }
+.ingredient-form > .actions { margin-top: 16px; }
+.ingredient-form section .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 600px) {
+  .ingredient-form section .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.ingredient-editor > .actions,
+.ingredient-editor > form,
+.ingredient-form > section,
+.ingredient-form > details {
+  margin-block: 16px;
+}
+
+.ingredient-form > details {
+  border-top: 1px solid var(--line);
+  margin-block-end: 0;
+}
+
+.ingredient-editor summary {
+  min-height: 44px;
+}
+
+.ingredient-editor details form .actions,
+.price-report .actions {
+  margin-top: 16px;
+}
+
+.price-report table {
+  min-width: 420px;
+}
+
+.price-report tbody th {
+  background: transparent;
+}
+
+.price-error {
+  color: var(--danger);
+}

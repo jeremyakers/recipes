@@ -1,0 +1,183 @@
+<?php
+require __DIR__ . '/../recipe-extract.php';
+
+function expect_extraction($expected, $actual, string $label): void
+{
+   if ($expected !== $actual)
+      throw new RuntimeException($label . ': expected ' . var_export($expected, true) . ', got ' . var_export($actual, true));
+}
+
+function extraction_reply(array $draft, string $finish = 'stop'): string
+{
+   return json_encode(['choices' => [['finish_reason' => $finish, 'message' => ['content' => json_encode($draft)]]]]);
+}
+
+function expect_extraction_error(callable $call, string $message): void
+{
+   try {
+      $call();
+   } catch (RuntimeException $error) {
+      expect_extraction($message, $error->getMessage(), 'safe extraction error');
+      return;
+   }
+   throw new RuntimeException('Expected extraction to fail.');
+}
+
+$draft = [
+   'name' => 'Carrot Soup', 'category' => 'Soups', 'servings' => '', 'time' => '25',
+   'instructions' => 'Simmer for 25 minutes.', 'calories' => '', 'carbs' => '', 'fat' => '',
+   'protein' => '', 'fiber' => '', 'ed' => '',
+   'lines' => [['name' => 'Carrots', 'amount' => '1 1/2', 'unit' => 'cups', 'comment' => 'chopped', 'handwritten' => '']],
+];
+$categories = ['', 'Soups'];
+expect_extraction($draft, recipe_extract_result(extraction_reply($draft), $categories), 'draft shape and fraction');
+$blank = array_map(static fn($value) => is_array($value) ? [] : '', $draft);
+expect_extraction($blank, recipe_extract_result(extraction_reply($blank), $categories), 'blank draft');
+
+$marginAnnotation = array_replace($draft, ['lines' => [['name' => 'Flour', 'amount' => '1 1/4', 'unit' => 'cups',
+   'comment' => '', 'handwritten' => '3 1/3']]]);
+expect_extraction($marginAnnotation, recipe_extract_result(extraction_reply($marginAnnotation), $categories),
+   'handwritten margin annotation kept separate from printed amount');
+$handwrittenCard = $draft;
+$handwrittenCard['lines'] = [['name' => 'Flour', 'amount' => '3 1/3', 'unit' => 'cups', 'comment' => '', 'handwritten' => '']];
+expect_extraction($handwrittenCard, recipe_extract_result(extraction_reply($handwrittenCard), $categories),
+   'entirely handwritten recipe keeps its amounts as usual');
+$badUnit = $draft;
+$badUnit['lines'][0]['unit'] = 'liters';
+$missingField = $draft;
+unset($missingField['time']);
+$missingHandwritten = $draft;
+unset($missingHandwritten['lines'][0]['handwritten']);
+expect_extraction($draft, recipe_extract_result(extraction_reply($missingHandwritten), $categories),
+   'a missing annotation does not discard an otherwise valid recipe');
+$badLines = $draft;
+$badLines['lines'] = (object) [];
+foreach (['private response body', '{"choices":{}}', extraction_reply($draft, 'length'),
+   extraction_reply(array_replace($draft, ['category' => 'Not in catalog'])),
+   extraction_reply($missingField),
+   extraction_reply($badLines), extraction_reply($badUnit)] as $reply) {
+   expect_extraction_error(static fn() => recipe_extract_result($reply, $categories),
+      'The recipe extraction service did not return a valid recipe draft.');
+}
+if (function_exists('curl_init')) {
+   expect_extraction_error(static fn() => extract_recipe('file:///nonexistent', 'Carrot Soup', [], [], []),
+      'Could not get a response from the recipe extraction service.');
+}
+expect_extraction_error(static fn() => extract_recipe('http://localhost', '', ['https://example.test/image.png'], [], []),
+   'Could not prepare the recipe image for extraction.');
+$catalog = ['red bell pepper', 'yellow bell pepper', 'green bell pepper', 'red peppers, canned',
+   'tomatoes', 'Cherry Tomato Salsa', 'Lemon Hummus'];
+foreach ([
+   'Red Bell Peppers' => 'red bell pepper',
+   'Yellow Bell Peppers' => 'yellow bell pepper',
+   'Green Bell Peppers' => 'green bell pepper',
+   'orange bell peppers' => 'orange bell peppers',
+   'cherry tomatoes' => 'cherry tomatoes',
+   'Fresh Lemon Hummus' => 'Fresh Lemon Hummus',
+] as $source => $expected)
+   expect_extraction($expected, recipe_extract_catalog_name($source, $catalog), "safe catalog match for $source");
+echo "Recipe extraction response tests passed.\n";
+
+// Optional pancakes margin-note integration: php tests/recipe-extract.php ENDPOINT pancakes PAGE0 PAGE1
+if ($argc === 1)
+   exit;
+if ($argc === 5 && $argv[2] === 'pancakes') {
+   [, $endpoint, , $page0, $page1] = $argv;
+   $pages = [];
+   foreach ([$page0, $page1] as $path) {
+      $page = file_get_contents($path);
+      if ($page === false)
+         throw new RuntimeException("Cannot read the pancake page fixture $path.");
+      $pages[] = 'data:image/jpeg;base64,' . base64_encode($page);
+   }
+   $pancakes = extract_recipe($endpoint, '', $pages,
+      ['whole-wheat flour', 'low-fat buttermilk', 'egg', 'sugar', 'baking powder', 'baking soda', 'salt',
+         'raspberry sauce', 'blueberries'], ['Breakfast']);
+   if (!str_contains($pancakes['name'], 'Pancakes'))
+      throw new RuntimeException('Pancake image title: got ' . var_export($pancakes['name'], true));
+   $byName = static function (string $name) use ($pancakes) {
+      foreach ($pancakes['lines'] as $line)
+         if (strcasecmp($line['name'], $name) === 0)
+            return $line;
+      throw new RuntimeException("Pancake image line $name: missing from " .
+         var_export(array_column($pancakes['lines'], 'name'), true));
+   };
+   foreach ([
+      'whole-wheat flour' => ['1 1/4', 'cups', '3 1/3'],
+      'low-fat buttermilk' => ['1 1/2', 'cups', '4'],
+      'baking soda' => ['1/2', 'tsp', '1 1/3'],
+   ] as $name => [$amount, $unit, $handwritten]) {
+      $line = $byName($name);
+      expect_extraction($amount, $line['amount'], "$name printed amount stays canonical");
+      expect_extraction($unit, $line['unit'], "$name printed unit");
+      expect_extraction($handwritten, $line['handwritten'], "$name handwritten margin quantity");
+   }
+   foreach ([
+      'baking powder' => ['1', 'tsp'], 'salt' => ['1/4', 'tsp'], 'sugar' => ['1', 'tbs'],
+      'egg' => ['1', 'count'],
+   ] as $name => [$amount, $unit]) {
+      $line = $byName($name);
+      expect_extraction($amount, $line['amount'], "$name printed amount");
+      expect_extraction($unit, $line['unit'], "$name count unit");
+   }
+   foreach ($pancakes['lines'] as $line)
+      if (!is_string($line['handwritten']))
+         throw new RuntimeException('Handwritten margin values must stay strings.');
+   $described = array_map(static fn($line) => $line['name'] .
+      ($line['amount'] !== '' || $line['handwritten'] !== ''
+         ? ' ' . $line['amount'] . ' ' . $line['unit'] .
+            ($line['handwritten'] !== '' ? ' (handwritten ' . $line['handwritten'] . ')' : '')
+         : ''), $pancakes['lines']);
+   echo 'Pancake images: printed amounts canonical, margins kept separate: ' . implode('; ', $described) . ".\n";
+   exit;
+}
+if ($argc !== 4)
+   throw new RuntimeException('Supply the local endpoint, public recipe 7 URL, and soup PNG path.');
+[, $endpoint, $recipeUrl, $imagePath] = $argv;
+$image = file_get_contents($imagePath);
+if ($image === false)
+   throw new RuntimeException('Cannot read the soup image fixture.');
+$soup = extract_recipe($endpoint, '', ['data:image/png;base64,' . base64_encode($image)],
+   ['Carrots', 'Salt'], ['Soups']);
+expect_extraction('Carrot Soup', $soup['name'], 'image title');
+expect_extraction('25', $soup['time'], 'image time');
+expect_extraction('Simmer for 25 minutes.', $soup['instructions'], 'image instructions');
+$soupLines = array_column($soup['lines'], null, 'name');
+expect_extraction(2, count($soup['lines']), 'image ingredient count');
+foreach (['Carrots' => ['2', 'cups'], 'Salt' => ['1', 'tsp']] as $name => [$amount, $unit]) {
+   expect_extraction($amount, $soupLines[$name]['amount'] ?? null, "$name image amount");
+   expect_extraction($unit, $soupLines[$name]['unit'] ?? null, "$name image unit");
+}
+foreach (['servings', 'calories', 'carbs', 'fat', 'protein', 'fiber', 'ed'] as $field)
+   expect_extraction('', $soup[$field], "unknown image $field");
+echo "Image: Carrot Soup, 2 cups Carrots, 1 tsp Salt, 25 minutes, no invented servings or nutrition.\n";
+
+$page = file_get_contents($recipeUrl);
+if ($page === false || !preg_match('~<h1>(.*?)</h1>~s', $page, $name)
+   || !preg_match('~aria-labelledby="recipe-instructions".*?<div class="table-wrap">(.*?)</div>~s', $page, $instructions))
+   throw new RuntimeException('Cannot read the public recipe title and instructions.');
+$text = html_entity_decode(strip_tags($name[1] . "\n\n" . preg_replace('~<br\s*/?>~i', "\n", $instructions[1])),
+   ENT_QUOTES | ENT_HTML5, 'UTF-8');
+$names = ['Cucumber', 'Squash', 'Bell Pepper', 'Celery', 'Carrots', 'Asparagus', 'House Dressing', 'Hummus', 'Salsa'];
+$platter = extract_recipe($endpoint, $text, [], $names, ['Appetizers, Starters, and Snacks']);
+expect_extraction('Vegetable Party Platter', $platter['name'], 'public recipe title');
+expect_extraction('16', $platter['servings'], 'public recipe yield');
+$actualNames = array_column($platter['lines'], 'name');
+sort($actualNames);
+sort($names);
+expect_extraction($names, $actualNames, 'public recipe foods, including dips, excluding blanching water');
+foreach ($platter['lines'] as $line) {
+   expect_extraction('', $line['amount'], $line['name'] . ' has no amount');
+   expect_extraction('', $line['unit'], $line['name'] . ' has no unit');
+}
+echo 'Public recipe 7: ' . implode(', ', $actualNames) . "; no quantities or units.\n";
+
+$notes = extract_recipe($endpoint, "Oat Porridge\nServes 2\n1 1/2 cups rolled oats\n"
+   . "Stir the oats and cook for 10 minutes.\nWhole batch: 450 calories, 8 g fat.\n"
+   . 'Per serving: 6 g protein.', [], ['Rolled Oats'], []);
+expect_extraction(['name' => 'Rolled Oats', 'amount' => '1 1/2', 'unit' => 'cups', 'comment' => '', 'handwritten' => ''],
+   $notes['lines'][0] ?? null, 'fraction and equivalent catalog name');
+expect_extraction('6', $notes['protein'], 'per-serving protein');
+expect_extraction('', $notes['calories'], 'whole-batch calories not copied or calculated');
+expect_extraction('', $notes['fat'], 'whole-batch fat not copied or calculated');
+echo "Porridge: source fraction preserved; only explicitly per-serving nutrition copied.\n";

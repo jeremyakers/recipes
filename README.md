@@ -1,50 +1,154 @@
-# recipes
+# Recipe book
 
-Legacy PHP recipe management app.
+A PHP and MySQL app for browsing recipes and ingredients. Search recipes by
+name, category or ingredient, see nutrition totals and instructions, or
+review ingredient prices. The home-network editors can update recipes, their
+ingredient lists, ingredient nutrition and prices.
 
-## What it does
+## Setup
 
-- Search recipes by name, category, and ingredient filters.
-- View recipe details, ingredient lists, nutrition data, and instructions.
-- Create and edit recipes and ingredients.
-- Generate a simple ingredient price report.
-- Connect to a MySQL database through the shared `mysqli` bootstrap in `header.inc`.
+1. Use PHP 8 or later with `pdo_mysql` and an existing MySQL `recipes` schema.
+2. Use environment variables or a private `config.local.php` based on
+   `config.local.example.php`. Never commit real credentials or API keys.
+3. Publish only the app's PHP files and CSS/JavaScript assets. Keep the
+   repository (especially `.git`), local configuration, examples, tests, CLI
+   tools and old ODBC sources out of web access. If the runtime needs a
+   `config.local.php` next to `header.php`, explicitly deny HTTP access to it
+   and restrict its filesystem permissions to the people and PHP process that
+   need it.
 
-## Project layout
+Without overrides, the app uses the MySQL `localhost` socket, the `recipes`
+database and passwordless `recipes_web` and `recipes_edit` accounts. Use a
+read-only account for browsing and reserve write privileges for the editor
+account. Editing is allowed only for `192.168.0.0/24` addresses as reported in
+`REMOTE_ADDR` by the web server. Behind a proxy, the web server must be set up
+to receive the real client address from a trusted proxy. The app does not use
+client-supplied forwarded headers to authorize edits. Editor submissions also
+require a token from the user's session.
 
-- `index.php` - main recipe search page
-- `showrecipe.php` - recipe details page
-- `layout.inc` - shared shell and styling for public-facing pages
-- `editrecipe.php` - recipe editor
-- `ingredients.php` - ingredient search page
-- `editingredient.php` - ingredient editor
-- `editrecipeingredients.php` - recipe ingredient editing flow
-- `pricereport.php` - ingredient cost update/report page
-- `header.inc` - shared session setup, database connection, and helper functions
-- `odbctest.php` - simple database connectivity smoke test
-- `listdsn.c`, `listtables.c` - legacy ODBC helper utilities kept for reference
+Nonempty values in `$db_config` take priority over environment variables.
+For each setting, the environment names below are tried left to right:
 
-## Runtime notes
+| Local key | Environment variables |
+| --- | --- |
+| `host` | `RECIPES_DB_HOST`, `DB_HOST`, `MYSQL_HOST` |
+| `port` | `RECIPES_DB_PORT`, `DB_PORT`, `MYSQL_PORT` |
+| `database` | `RECIPES_DB_NAME`, `DB_NAME`, `DB_DATABASE`, `MYSQL_DATABASE` |
+| `username` | `RECIPES_DB_USER`, `DB_USER`, `DB_USERNAME`, `MYSQL_USER` |
+| `password` | `RECIPES_DB_PASS`, `DB_PASS`, `DB_PASSWORD`, `MYSQL_PASSWORD` |
+| `editor_username` | `RECIPES_DB_EDITOR_USER` |
+| `editor_password` | `RECIPES_DB_EDITOR_PASS` |
 
-- The app now uses full `<?php` tags, so it does not depend on `short_open_tag`.
-- Database access is routed through `mysqli` in `header.inc`.
-- Database credentials can come from a local `config.local.php` file, with environment variables as a fallback.
-- `header.inc` can use `../mobile_device_detect.php` when present, but falls back cleanly if it is missing.
-- `editrecipe.php` enhances the recipe instructions textarea with CKEditor 5 when the editor script loads.
-- `editingredient.php` can use USDA FoodData Central for nutrition lookup when a local API key is configured.
-- `editrecipeingredients.php` now uses a native datalist ingredient picker instead of the old Scriptaculous autocomplete dependency.
+Editor-specific credentials override the shared username and password for
+writes. If no credentials are configured, the two accounts remain separate.
 
-## Local setup
+## Recipe photos
 
-1. Run the app in an environment with PHP and the `mysqli` extension enabled.
-2. Copy `config.local.example.php` to `config.local.php` and fill in your real MySQL host, database, username, and password.
-3. If you prefer, you can still use `RECIPES_DB_HOST`, `RECIPES_DB_PORT`, `RECIPES_DB_NAME`, `RECIPES_DB_USER`, and `RECIPES_DB_PASS` instead of the local config file.
-4. Optionally place `mobile_device_detect.php` at `../mobile_device_detect.php`.
-5. Optionally add `usda_api_key` to `$app_config` in `config.local.php` if you want USDA nutrition lookup in the ingredient editor.
-6. Serve the directory with your PHP-capable web server.
+Run `migrations/recipe-photos.sql` once in the recipes database before
+deploying this version. Grant the browsing account SELECT on `recipe_photos`
+and the editing account SELECT, INSERT, UPDATE and DELETE. Back up that table
+alongside the recipes. No photo files belong in the web directory or Git.
 
-## Notes for future cleanup
+For the legacy ASCII database, run `migrations/recipe-unicode.sql` after
+creating the photos table. The editor sends Unicode text, including fractions
+like ¼ and curly quotes decoded from older HTML. The database columns as well
+as the connection must support these characters for edits to save.
 
-- Input handling is currently inline and would benefit from validation and escaping improvements.
-- Database access still uses inline SQL and would benefit from prepared statements.
-- A modern setup guide and schema documentation still need to be added.
+Pictures attached to a recipe can also appear within the instructions.
+They are home-only unless you explicitly make a photo public. For example,
+you can keep a reference page private while sharing a photo of your dish.
+Deleting the recipe deletes its attachments.
+
+## Import from a photo, screenshot or text
+
+Set `$app_config['recipe_import_endpoint']` or `RECIPES_QWEN_ENDPOINT` to the
+full chat completions URL on your private network. PHP needs the cURL extension.
+The server needs to serve
+`qwen3.8-flash-next-nvfp4-sglang` with image input and structured output.
+Without a configured endpoint you can still create and edit recipes manually.
+
+On the home network, start with **Import recipe** or open a saved recipe and
+choose **Review and complete**. Use the existing directions, paste a recipe or
+provide one or more pictures. The app sends the input to your configured
+model, not to an external AI service. Check the draft
+before saving, especially measurements and nutrition. Only **Save recipe**
+writes the recipe and any new ingredient names.
+
+When importing a whole recipe into **New recipe**, the editor compares the title
+read from the page with saved titles. It recognizes differences in punctuation,
+word order and small spelling errors. If a title matches, choose the saved
+recipe to review its changes without uploading the pictures again. If the
+source is a different recipe, continue as new and give it a distinct name.
+No match is applied automatically. An untitled page cannot be matched by name.
+
+For annotated cookbook pages, the importer asks the model to read the printed
+amounts separately from pencil notes. Check both against the page; handwriting
+can be misread. **Scale ingredients** lets you set the amount of one ingredient
+and preview proportional quantities for the others. Uncheck anything that should
+stay as written. This changes the draft only and does not rewrite servings,
+nutrition labels or instructions. For example, scaling from 1½ cups to 4 cups
+turns ½ teaspoon into 1⅓ teaspoons.
+
+For an existing recipe, compare the source with your current draft. Review
+missing ingredients and measurements, individual instruction changes, serving
+and nutrition differences, and the photos to keep. Choose individual suggestions
+or apply them all to the draft, then check the result before saving. A difference
+is not necessarily a mistake: keep your own substitutions or notes if intended.
+To add ingredients without comparing the other fields, switch to **Ingredients
+only**. **Whole recipe** fills empty fields and can replace instructions when
+you explicitly choose that option.
+
+Where the source gives no quantity, mark the amount unknown or fill it in.
+The existing schema stores an unknown measurement as zero with the count unit;
+the editor shows it as unknown, and ingredient-based nutrition remains
+incomplete. An ordinary measured ingredient still requires a positive amount.
+
+## USDA FoodData Central
+
+**Match all ingredients** compares recipe ingredients against existing entries
+and the local USDA catalog. The local model chooses candidates; the nutrition
+values come from the selected records, not the model. Check the suggestions
+before applying them to the draft, particularly prepared foods, volume and item
+weights. A named dressing or dip may need its own recipe rather than a generic
+food. Use the individual USDA search to choose a different record.
+
+### Local catalog
+
+The catalog is a separate SQLite database outside the web root. It uses the
+[USDA FoodData Central full CSV release](https://fdc.nal.usda.gov/download-datasets/).
+Allow space for the current database, the incoming release and a replacement
+database. Python 3 with SQLite FTS5 and PHP's `proc_open` are needed for local
+search. Run `python3 tools/update_usda.py --database /path/to/foods.sqlite`
+as the account that will maintain the catalog. Set `usda_database` in
+`config.local.php` or `RECIPES_USDA_DATABASE` to the same absolute path.
+Set `usda_query_script` or `RECIPES_USDA_QUERY_SCRIPT` to the deployed absolute
+path of `tools/query_usda.py` if the tools are kept separately. Give the web
+server read access to the database and reader, not write access.
+
+For monthly checks, copy both `deploy/recipes-usda.*` files to
+`~/.config/systemd/user/`. Put `USDA_UPDATER=/absolute/path/to/update_usda.py`
+and `RECIPES_USDA_DATABASE=/absolute/path/to/foods.sqlite` on separate lines
+in `~/.config/recipes-usda.env`. Run `systemctl --user daemon-reload` and
+`systemctl --user enable --now recipes-usda.timer`. Check the next run with
+`systemctl --user list-timers recipes-usda.timer`. The updater skips an
+unchanged release and replaces the database only after a successful build.
+
+The standalone `getdata.php` page and both editors use the local catalog when
+available. Without a catalog, manual search can use `$app_config['usda_api_key']`,
+`RECIPES_USDA_API_KEY` or `USDA_API_KEY`. No key is included. Nutrition can
+still be entered manually without either source. Automatic selection uses
+the same local model endpoint as recipe imports.
+
+Source: U.S. Department of Agriculture, Agricultural Research Service.
+[FoodData Central](https://fdc.nal.usda.gov/), public domain.
+
+## Development checks
+
+- `php -l header.php` checks PHP syntax; lint any other changed PHP files too.
+- `php tests/usda.php` runs the USDA tests.
+- `php tests/ingredient-match.php` checks model selections and fallback behavior.
+- `php tests/recipe-duplicates.php` checks title suggestions for new imports.
+- `python3 -m unittest discover -s tests -p 'test_*usda.py'` tests local
+  search, nutrition data and replacement of the catalog with small fixtures.
+- `php odbctest.php` runs a CLI-only read from `categories` using the
+  configured database. Run it only against a database intended for testing.
