@@ -42,6 +42,39 @@ For each setting, the environment names below are tried left to right:
 Editor-specific credentials override the shared username and password for
 writes. If no credentials are configured, the two accounts remain separate.
 
+## Bulk PDF import
+
+From home, choose **Import PDF**. Keep the browser open until the file has
+uploaded. Then you can close the browser and return to **Recent imports**.
+The worker reads pages locally with Poppler and the configured Qwen model.
+It groups consecutive pages by title and checks for existing recipes before
+creating anything. New recipes have public text like other recipes; only
+upload recipes you intend to publish. Source page pictures are home-only.
+
+New recipes stay in **Needs review** until you mark them reviewed and save.
+Missing ingredients, instructions or nutrition independently keep a recipe in
+that list. Existing matches are proposals: open the result, compare it with
+the saved recipe, choose changes, and save. Check quantities, page boundaries
+and nutrition against the source. Recognition can miss recipes and titles.
+
+Setup:
+
+1. Apply `migrations/pdf-import.sql` after the photo and Unicode migrations.
+   Give the browsing account SELECT on `pdf_jobs` and `pdf_items`, and the
+   editing account SELECT, INSERT, UPDATE and DELETE on those tables.
+2. Install `pdfinfo` and `pdftoppm` (Poppler), PHP CLI with the site's
+   extensions and the same database access as the web process. Configure
+   `$app_config['pdf_root']` or `RECIPES_PDF_ROOT` as a private directory
+   **outside** the web root writable by the site and worker. Configure the
+   local model as below. Include the directory in your private backups.
+3. Run `php pdf-worker.php` periodically as the website user, or install
+   `deploy/recipes-pdf.service` and `deploy/recipes-pdf.timer` under
+   `/etc/systemd/system`, adjusting the path and service account as needed.
+   Run `systemctl daemon-reload` and `systemctl enable --now recipes-pdf.timer`.
+   The database lock prevents concurrent processing. An interrupted run
+   resumes at the next scan or recipe not yet completed. After a reported
+   failure, correct the problem and choose **Retry import**.
+
 ## Recipe photos
 
 Run `migrations/recipe-photos.sql` once in the recipes database before

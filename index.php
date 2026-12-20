@@ -1,5 +1,6 @@
 <?php
 require __DIR__ . '/header.php';
+require_once __DIR__ . '/pdf-common.php';
 
 if(($_GET['clear'] ?? null) === '1')
 {
@@ -80,6 +81,7 @@ $needsReview = ($_SESSION['needs_review'] ?? '0') === '1';
    <h1>Recipes</h1>
    <?php if($can_edit) { ?>
       <div class="actions">
+         <?php if (pdf_root() && recipe_import_endpoint()) { ?><a class="button" href="pdf-import.php">Import PDF</a><?php } ?>
          <?php if (recipe_import_endpoint()) { ?><a class="button" href="editrecipe.php?import=1#import">Import recipe</a><?php } ?>
          <a class="button primary" href="editrecipe.php">New recipe</a>
       </div>
@@ -135,7 +137,7 @@ $needsReview = ($_SESSION['needs_review'] ?? '0') === '1';
       $params = array_merge($params, $ingredients);
    }
    $instructions = $needsReview ? 'MAX(recipes.instructions) AS instructions,' : '';
-   $query = "SELECT recipes.id id, $instructions MAX(category) mycategory,
+   $query = "SELECT recipes.id id, $instructions MAX(recipes.import_pending) AS pending, MAX(category) mycategory,
        MAX(categories.name) category_name, MAX(recipes.name) recipe_name,
        MAX(\"time\") recipe_time, MAX(servings) servings, MAX(calories) calories,
        MAX(energy_density) energy_density, MAX(carbs) carbs, MAX(fat) fat,
@@ -162,8 +164,8 @@ $needsReview = ($_SESSION['needs_review'] ?? '0') === '1';
             $hasNutrition = $hasNutrition || (float) $row[$field] != 0;
          if (!$hasNutrition)
             $missing[] = 'nutrition';
-         if ($missing)
-            $reviewRows[] = ['id' => $row['id'], 'name' => $row['recipe_name'], 'missing' => implode(', ', $missing)];
+         if ($missing || $row['pending'])
+            $reviewRows[] = ['id' => $row['id'], 'name' => $row['recipe_name'], 'pending' => $row['pending'], 'missing' => implode(', ', $missing)];
       }
    }
    $row = !$needsReview && $result ? db_fetch_array($result) : false;
@@ -190,10 +192,13 @@ $needsReview = ($_SESSION['needs_review'] ?? '0') === '1';
          <li>
             <div>
                <a href="showrecipe.php?recipeid=<?= h($item['id']) ?>"><?= h($item['name']) ?></a>
-               <div class="muted">Missing: <?= h($item['missing']) ?></div>
+               <?php if ($item['pending']) { ?><div>PDF import · Not yet reviewed</div><?php } ?>
+               <?php if ($item['missing']) { ?><div class="muted">Missing: <?= h($item['missing']) ?></div><?php } ?>
             </div>
             <?php if ($can_edit) { ?>
-               <?php if (recipe_import_endpoint()) { ?>
+               <?php if ($item['pending']) { ?>
+                  <a class="button" href="editrecipe.php?recipeid=<?= h($item['id']) ?>">Check import</a>
+               <?php } elseif (recipe_import_endpoint()) { ?>
                   <a class="button" href="editrecipe.php?recipeid=<?= h($item['id']) ?>&amp;review=1#import">Review &amp; add photos</a>
                <?php } else { ?>
                   <a class="button" href="editrecipe.php?recipeid=<?= h($item['id']) ?>">Edit recipe</a>
@@ -227,6 +232,7 @@ $needsReview = ($_SESSION['needs_review'] ?? '0') === '1';
                <td><?= h($row['category_name']) ?></td>
                <td>
                   <a class="browse-link" href="showrecipe.php?recipeid=<?= h($row['id']) ?>"><?= h($row['recipe_name']) ?></a>
+                  <?php if ($row['pending']) { ?><div>PDF import · Not yet reviewed</div><?php } ?>
                   <div class="<?= $format === 'Wide' ? 'browse-phone' : '' ?> browse-nutrition muted">
                      <?php if(!$has_nutrition) { ?>
                         Nutrition not available
