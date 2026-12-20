@@ -207,6 +207,7 @@ def main() -> None:
         recipe.check("create_recipe", "Recipe saved.")
         detail_path = recipe_path.replace("editrecipe.php", "showrecipe.php", 1)
         site.request(detail_path).check("read_created_recipe", recipe_fields["instructions"])
+        site.request("index.php?needs_review=1").check("review_missing_ingredients", detail_path)
         recipe_name += " Updated"
         recipe_fields |= {"name": recipe_name, "time": "20", "servings": "4",
                           "instructions": "Cook’s note: add ¼ cup, then ⅓ cup. 🍞"}
@@ -231,6 +232,15 @@ def main() -> None:
         detail = site.request(detail_path)
         detail.check("add_recipe_ingredient", row["lines[0][comment]"])
         require(ingredient_name in detail.body, "add_recipe_ingredient: missing ingredient name")
+        require(detail_path not in site.request("index.php").body, "complete recipe still in review list")
+        for field, empty in (("instructions", "<p>&nbsp;<br></p>"), ("nutrition", "")):
+            edits = {"instructions": empty} if field == "instructions" else {
+                key: "0" for key in ("calories", "ed", "carbs", "fat", "protein", "fiber")
+            }
+            recipe = site.submit(recipe, "save", recipe_fields | row | edits)
+            recipe.check(f"clear_{field}", "Recipe saved.")
+            site.request("index.php").check(f"review_missing_{field}", detail_path)
+        site.request("index.php?clear=1").check("clear_review", "Recipe results")
         # The browser's Remove button leaves no controls for this row in the POST.
         form = recipe.form("save")
         fields = {name: value for name, value in form.fields.items() if not name.startswith("lines[")}

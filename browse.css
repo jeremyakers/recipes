@@ -74,3 +74,18 @@
 .browse-filter summary {
    min-height: 44px;
 }
+.browse-filter > .review-filter { margin-top: 0; gap: 4px; max-width: 360px; }
+.review-filter button { flex: 1; padding-inline: 4px; }
+.review-filter [aria-pressed=true] { background: var(--green); color: white; }
+.review-list { list-style: none; padding: 0; margin: 0; }
+.review-list li {
+   display: flex;
+   align-items: center;
+   flex-wrap: wrap;
+   gap: 10px 16px;
+   padding-block: 16px;
+   border-top: 1px solid var(--line);
+}
+.review-list li > div { flex: 1 1 240px; overflow-wrap: anywhere; }
+.review-list li > div a { font-weight: 600; }
+.review-list .muted { margin-top: 4px; font-weight: 500; }

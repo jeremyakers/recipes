@@ -3,7 +3,7 @@ require __DIR__ . '/header.php';
 
 if(($_GET['clear'] ?? null) === '1')
 {
-   unset($_SESSION['recipe_search'], $_SESSION['category_select'], $_SESSION['recipe_ingredients_filter'], $_SESSION['adv_search']);
+   unset($_SESSION['recipe_search'], $_SESSION['category_select'], $_SESSION['recipe_ingredients_filter'], $_SESSION['adv_search'], $_SESSION['needs_review']);
    header('Location: index.php');
    exit;
 }
@@ -68,6 +68,9 @@ if(isset($_GET['ingredients']) && !empty($_SESSION['recipe_ingredients_filter'])
 if(!$adv_search)
    unset($_SESSION['recipe_ingredients_filter']);
 $ingredients = array_values($_SESSION['recipe_ingredients_filter'] ?? array());
+if (in_array($_GET['needs_review'] ?? null, ['0', '1'], true))
+   $_SESSION['needs_review'] = $_GET['needs_review'];
+$needsReview = ($_SESSION['needs_review'] ?? '0') === '1';
 ?>
 <?php ui_start('Recipes', 'recipes', 'browse.css'); ?>
 <?php if ($can_edit && ($_GET['deleted'] ?? '') === '1') { ?>
@@ -84,6 +87,11 @@ $ingredients = array_values($_SESSION['recipe_ingredients_filter'] ?? array());
 </div>
 <form class="panel browse-filter" method="get" action="index.php" aria-label="Filter recipes">
    <input type="hidden" name="search" value="Search">
+   <button type="submit" hidden>Search</button>
+   <div class="actions review-filter" role="group" aria-label="Recipe completeness">
+      <button name="needs_review" value="0" aria-pressed="<?= $needsReview ? 'false' : 'true' ?>">All recipes</button>
+      <button name="needs_review" value="1" aria-pressed="<?= $needsReview ? 'true' : 'false' ?>">Needs review</button>
+   </div>
    <div class="grid">
       <label class="field">Recipe name
          <input type="search" name="recipe_search" value="<?= h($recipe) ?>">
@@ -106,12 +114,12 @@ $ingredients = array_values($_SESSION['recipe_ingredients_filter'] ?? array());
       <p class="muted" id="ingredient-filter-help">Matches recipes with any selected ingredient. Use Ctrl or Command to select more than one on a computer.</p>
    </details>
    <div class="actions">
-      <button class="button" type="submit">Search</button>
+      <button class="button" type="submit" name="needs_review" value="<?= $needsReview ? '1' : '0' ?>">Search</button>
       <a class="button" href="index.php?clear=1">Clear filters</a>
    </div>
 </form>
 <section class="panel" aria-labelledby="recipe-results">
-<h2 id="recipe-results">Recipe results</h2>
+<h2 id="recipe-results"><?= $needsReview ? 'Needs review' : 'Recipe results' ?></h2>
 <?php
    $where = 'recipes.name LIKE ?';
    $params = array('%' . $recipe . '%');
@@ -126,7 +134,8 @@ $ingredients = array_values($_SESSION['recipe_ingredients_filter'] ?? array());
                     WHERE matches_.recipe = recipes.id AND matches_.ingredient IN (' . implode(', ', array_fill(0, count($ingredients), '?')) . '))';
       $params = array_merge($params, $ingredients);
    }
-   $query = "SELECT recipes.id id, MAX(category) mycategory,
+   $instructions = $needsReview ? 'MAX(recipes.instructions) AS instructions,' : '';
+   $query = "SELECT recipes.id id, $instructions MAX(category) mycategory,
        MAX(categories.name) category_name, MAX(recipes.name) recipe_name,
        MAX(\"time\") recipe_time, MAX(servings) servings, MAX(calories) calories,
        MAX(energy_density) energy_density, MAX(carbs) carbs, MAX(fat) fat,
@@ -138,7 +147,26 @@ $ingredients = array_values($_SESSION['recipe_ingredients_filter'] ?? array());
     GROUP BY recipes.id
     ORDER BY $dbsort $sort_order, recipes.id";
    $result = dbquery($query, $dbh, $params);
-   $row = $result ? db_fetch_array($result) : false;
+   $reviewRows = [];
+   if ($needsReview && $result) {
+      while ($row = db_fetch_array($result)) {
+         $missing = [];
+         if (!$row['ing_count'])
+            $missing[] = 'ingredients';
+         $text = html_entity_decode(strip_tags($row['instructions'] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+         $text = preg_replace('/\[\[photo:[a-f0-9]{32}\]\]/i', '', $text);
+         if (!preg_match('/[^\s\p{Z}\p{Cf}]/u', $text))
+            $missing[] = 'instructions';
+         $hasNutrition = false;
+         foreach (['calories', 'carbs', 'fat', 'protein', 'fiber', 'energy_density'] as $field)
+            $hasNutrition = $hasNutrition || (float) $row[$field] != 0;
+         if (!$hasNutrition)
+            $missing[] = 'nutrition';
+         if ($missing)
+            $reviewRows[] = ['id' => $row['id'], 'name' => $row['recipe_name'], 'missing' => implode(', ', $missing)];
+      }
+   }
+   $row = !$needsReview && $result ? db_fetch_array($result) : false;
    $nutrition = [
       'calories' => ['Calories', 'kcal'], 'carbs' => ['Carbs', 'g'], 'fat' => ['Fat', 'g'],
       'protein' => ['Protein', 'g'], 'fiber' => ['Fiber', 'g']
@@ -155,6 +183,25 @@ $ingredients = array_values($_SESSION['recipe_ingredients_filter'] ?? array());
 ?>
 <?php if(!$result) { ?>
    <p class="error">Error searching for recipes.</p>
+<?php } elseif ($needsReview) { ?>
+   <p class="muted"><?= $reviewRows ? count($reviewRows) . (count($reviewRows) === 1 ? ' recipe' : ' recipes') : 'No incomplete recipes match these filters.' ?></p>
+   <ul class="review-list">
+      <?php foreach ($reviewRows as $item) { ?>
+         <li>
+            <div>
+               <a href="showrecipe.php?recipeid=<?= h($item['id']) ?>"><?= h($item['name']) ?></a>
+               <div class="muted">Missing: <?= h($item['missing']) ?></div>
+            </div>
+            <?php if ($can_edit) { ?>
+               <?php if (recipe_import_endpoint()) { ?>
+                  <a class="button" href="editrecipe.php?recipeid=<?= h($item['id']) ?>&amp;review=1#import">Review &amp; add photos</a>
+               <?php } else { ?>
+                  <a class="button" href="editrecipe.php?recipeid=<?= h($item['id']) ?>">Edit recipe</a>
+               <?php } ?>
+            <?php } ?>
+         </li>
+      <?php } ?>
+   </ul>
 <?php } elseif(!$row) { ?>
    <p class="muted">No recipes match these filters.</p>
 <?php } else { ?>
