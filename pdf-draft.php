@@ -2,6 +2,7 @@
 require __DIR__ . '/header.php';
 require_editor();
 require_once __DIR__ . '/pdf-common.php';
+require_once __DIR__ . '/recipe-extract.php';
 
 // Serves one scanned recipe draft to the editor: the extracted recipe as JSON,
 // and the private source pages as JPEGs on request. Everything stays on the
@@ -51,6 +52,7 @@ $recipe = json_decode((string) $item['payload'], true);
 if (!is_array($recipe) || !is_array($recipe['lines'] ?? null))
    pdf_draft_error(503, 'The scanned recipe data is damaged. Re-run the scan job.');
 
+$recipe['lines'] = array_map('recipe_estimate_pinch', $recipe['lines']);
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: private, no-store');
 header('X-Content-Type-Options: nosniff');

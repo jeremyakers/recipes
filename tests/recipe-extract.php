@@ -30,6 +30,21 @@ $draft = [
    'lines' => [['name' => 'Carrots', 'amount' => '1 1/2', 'unit' => 'cups', 'comment' => 'chopped', 'handwritten' => '']],
 ];
 $categories = ['', 'Soups'];
+$pepper = ['name' => 'Black pepper', 'amount' => '', 'unit' => '', 'comment' => 'Pinch freshly ground'];
+$sample = $draft;
+$sample['lines'] = [$pepper];
+$line = recipe_extract_result(extraction_reply($sample), $categories)['lines'][0];
+expect_extraction('1/16', $line['amount'], 'one pinch');
+expect_extraction('tsp', $line['unit'], 'pinch unit');
+expect_extraction(true, str_contains($line['comment'], 'estimate') && str_contains($line['comment'], 'freshly ground'), 'estimate and preparation');
+expect_extraction($line, recipe_estimate_pinch($line), 'reopening an estimated PDF draft');
+foreach (['to taste', 'a generous pinch', 'pinch the edges closed', 'a pinch or two'] as $note) {
+   $input = ['comment' => $note] + $pepper;
+   expect_extraction($input, recipe_estimate_pinch($input), 'ambiguous or non-measure');
+}
+$explicit = ['amount' => '1/8', 'unit' => 'tsp'] + $pepper;
+expect_extraction($explicit, recipe_estimate_pinch($explicit), 'explicit measure wins');
+expect_extraction('1/8', recipe_estimate_pinch(['comment' => '2 pinches'] + $pepper)['amount'], 'two pinches');
 expect_extraction($draft, recipe_extract_result(extraction_reply($draft), $categories), 'draft shape and fraction');
 $blank = array_map(static fn($value) => is_array($value) ? [] : '', $draft);
 expect_extraction($blank, recipe_extract_result(extraction_reply($blank), $categories), 'blank draft');
