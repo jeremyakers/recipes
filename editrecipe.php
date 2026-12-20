@@ -53,6 +53,7 @@ if ($recipeid === false || ($recipeid && !$stored)) {
 // transaction below applies that confirmation.
 $importPending = false;
 $pdfItem = null;
+$pdfReturn = null;
 $pdfNotice = '';
 $pdfItemId = filter_var($_GET['pdf_item'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 $pdfAuto = ($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST';
@@ -64,7 +65,7 @@ if ($recipeid || $pdfItemId !== false) {
          $importPending = (int) ($pending->fetch()['import_pending'] ?? 0) === 1;
       }
       if ($pdfItemId !== false) {
-         $found = $dbh->prepare('SELECT id, recipe, status FROM pdf_items WHERE id = ?');
+         $found = $dbh->prepare('SELECT id, job, recipe, status FROM pdf_items WHERE id = ?');
          $found->execute([$pdfItemId]);
          $row = $found->fetch();
          // A proposal belongs to the recipe it links to; while the scan was
@@ -73,10 +74,20 @@ if ($recipeid || $pdfItemId !== false) {
          $matchesRecipe = $row && $recipeid && (int) $row['recipe'] === $recipeid && $row['status'] !== 'reviewed';
          $matchesDraft = $row && !$recipeid && $row['recipe'] === null && $row['status'] === 'uncertain';
          $pdfItem = $matchesRecipe || $matchesDraft ? $row : null;
+         if ($pdfItem || ($row && $recipeid && (int) $row['recipe'] === $recipeid))
+            $pdfReturn = $row;
          if (!$pdfItem)
             $pdfNotice = $row && $row['status'] === 'reviewed'
                ? 'This scanned recipe was already marked reviewed.'
                : 'This scanned recipe proposal could not be found. Open it again from the scan results.';
+      }
+      // Navigation is separate from loading a proposal. On older bookmarks
+      // and pre-update save redirects, recover the last import for this recipe.
+      if ($recipeid && !$pdfReturn) {
+         $return = $dbh->prepare('SELECT id, job FROM pdf_items WHERE recipe = ?
+            ORDER BY (id = ?) DESC, id DESC LIMIT 1');
+         $return->execute([$recipeid, (int) ($_GET['pdf_return'] ?? 0)]);
+         $pdfReturn = $return->fetch();
       }
    } catch (PDOException $exception) {
       // The scan tables may not be migrated yet; keep the editor working without them.
@@ -90,6 +101,8 @@ if ($recipeid || $pdfItemId !== false) {
 $editorUrl = 'editrecipe.php' . ($recipeid ? '?recipeid=' . $recipeid : '');
 if ($pdfItem)
    $editorUrl .= ($recipeid ? '&' : '?') . 'pdf_item=' . (int) $pdfItem['id'];
+elseif ($pdfReturn)
+   $editorUrl .= '&pdf_return=' . (int) $pdfReturn['id'];
 if (isset($_POST['save'])) {
    $params = [];
    foreach ($recipeFields as $field => $label) {
@@ -170,7 +183,8 @@ if (isset($_POST['save'])) {
          $dbh->commit();
          clear_recipe_photo_draft();
          $_SESSION['recipe_editor_saved'] = $savedId;
-         header('Location: editrecipe.php?recipeid=' . $savedId, true, 303);
+         $back = $pdfReturn ? '&pdf_return=' . (int) $pdfReturn['id'] : '';
+         header('Location: editrecipe.php?recipeid=' . $savedId . $back, true, 303);
          exit;
       } catch (InvalidArgumentException $exception) {
          if ($dbh->inTransaction())
@@ -302,6 +316,9 @@ ui_start($title, 'recipes', 'recipe-editor.css');
    <div class="page-heading">
       <h1><?= h($title) ?></h1>
       <div class="actions">
+         <?php if ($pdfReturn) { ?>
+            <a class="button primary" href="pdf-import.php?job=<?= h($pdfReturn['job']) ?>#item-<?= (int) $pdfReturn['id'] ?>">Back to PDF import</a>
+         <?php } ?>
          <a href="#nutrition" class="button">Jump to nutrition</a>
          <a href="index.php" class="button">Back to recipes</a>
          <?php if ($recipeid) { ?>
@@ -310,7 +327,7 @@ ui_start($title, 'recipes', 'recipe-editor.css');
       </div>
    </div>
    <?php if ($saved) { ?>
-      <p class="notice" role="status">Recipe saved. <a href="editrecipe.php">Add another recipe</a></p>
+      <p class="notice" role="status">Recipe saved. <?php if (!$pdfReturn) { ?><a href="editrecipe.php">Add another recipe</a><?php } ?></p>
    <?php } ?>
    <?php if ($importPending) { ?>
       <p class="notice" role="status">Imported from PDF. Check the ingredients, directions and nutrition against the scanned pages below.</p>

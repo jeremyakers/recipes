@@ -94,7 +94,7 @@ function pdf_import_item_link(array $row): ?string
       return $recipe > 0
          ? 'editrecipe.php?recipeid=' . $recipe . '&review=1&pdf_item=' . $id . '#import'
          : 'editrecipe.php?import=1&pdf_item=' . $id . '#import';
-   return $recipe > 0 ? 'editrecipe.php?recipeid=' . $recipe : null;
+   return $recipe > 0 ? 'editrecipe.php?recipeid=' . $recipe . '&pdf_return=' . $id : null;
 }
 
 function pdf_import_retry(): void
@@ -320,7 +320,7 @@ if ($job) {
             $link = pdf_import_item_link($item);
             $title = trim((string) $item['title']);
          ?>
-         <tr>
+         <tr id="item-<?= (int) $item['id'] ?>">
             <td><?= h($title !== '' ? $title : '(untitled)') ?><?php if (trim((string) $item['message']) !== ''): ?><br><small><?= h($item['message']) ?></small><?php endif ?></td>
             <td><?= h($item['pages']) ?></td>
             <td><span class="pdf-status pdf-item-<?= h((string) $item['status']) ?>"><?= h(pdf_import_item_label((string) $item['status'])) ?></span></td>
@@ -340,7 +340,11 @@ if ($job) {
    exit;
 }
 
-$jobs = dbquery('SELECT id, filename, status, pages, processed, message, created_at FROM pdf_jobs ORDER BY created_at DESC, id DESC LIMIT 20', $dbh)->fetchAll();
+$allImports = ($_GET['history'] ?? '') === 'all';
+$jobs = dbquery('SELECT id, filename, status, pages, processed, message, created_at FROM pdf_jobs ORDER BY created_at DESC, id DESC'
+   . ($allImports ? '' : ' LIMIT 21'), $dbh)->fetchAll();
+$hasOlder = !$allImports && count($jobs) > 20;
+if ($hasOlder) array_pop($jobs);
 ui_start('PDF import', 'recipes', 'pdf-import.css');
 ?>
 <section id="pdf-upload" class="panel">
@@ -365,7 +369,12 @@ ui_start('PDF import', 'recipes', 'pdf-import.css');
    </form>
 </section>
 <section id="pdf-jobs" class="panel">
-   <h2>Recent imports</h2>
+   <h2><?= $allImports ? 'All imports' : 'Recent imports' ?></h2>
+   <?php if ($hasOlder) { ?>
+      <a class="button" href="pdf-import.php?history=all#pdf-jobs">Show all imports</a>
+   <?php } elseif ($allImports) { ?>
+      <a class="button" href="pdf-import.php#pdf-jobs">Show recent imports</a>
+   <?php } ?>
    <?php if (!$jobs): ?>
    <p class="muted">No imports yet.</p>
    <?php else: ?>

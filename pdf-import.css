@@ -60,6 +60,12 @@
 .pdf-item-existing { color: var(--muted); }
 
 #pdf-upload-status:not(:empty) { margin-bottom: 12px; }
+#pdf-results tr:target {
+   background: var(--sage);
+   outline: 2px solid var(--green);
+   outline-offset: -2px;
+   scroll-margin-top: 24px;
+}
 @media (max-width: 650px) {
    #pdf-results thead, #pdf-jobs thead { display: none; }
    #pdf-results tr, #pdf-jobs tr { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 14px 0; border-top: 1px solid var(--line); }
