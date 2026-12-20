@@ -18,7 +18,7 @@
       function snapshot() {
          return JSON.stringify([
             editor.hidden ? source.value : editor.innerHTML,
-            Array.from(form.elements).filter(field => !field.closest('#batch-scale') && field.matches('input:not([type=file]), select, textarea'))
+            Array.from(form.elements).filter(field => field.name !== 'pdf_reviewed' && !field.closest('#batch-scale') && field.matches('input:not([type=file]), select, textarea'))
                .map(field => [field.name, field.value, field.checked]),
          ]);
       }

@@ -48,7 +48,48 @@ if ($recipeid === false || ($recipeid && !$stored)) {
    exit;
 }
 
+// Scanned-PDF context. A proposal scanned into a new recipe stays in Needs
+// review until the cook explicitly confirms it on a successful save; the save
+// transaction below applies that confirmation.
+$importPending = false;
+$pdfItem = null;
+$pdfNotice = '';
+$pdfItemId = filter_var($_GET['pdf_item'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+$pdfAuto = ($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST';
+if ($recipeid || $pdfItemId !== false) {
+   try {
+      if ($recipeid) {
+         $pending = $dbh->prepare('SELECT import_pending FROM recipes WHERE id = ?');
+         $pending->execute([$recipeid]);
+         $importPending = (int) ($pending->fetch()['import_pending'] ?? 0) === 1;
+      }
+      if ($pdfItemId !== false) {
+         $found = $dbh->prepare('SELECT id, recipe, status FROM pdf_items WHERE id = ?');
+         $found->execute([$pdfItemId]);
+         $row = $found->fetch();
+         // A proposal belongs to the recipe it links to; while the scan was
+         // uncertain it links to no recipe and fills a new draft here. A
+         // reviewed proposal is never offered as a draft again.
+         $matchesRecipe = $row && $recipeid && (int) $row['recipe'] === $recipeid && $row['status'] !== 'reviewed';
+         $matchesDraft = $row && !$recipeid && $row['recipe'] === null && $row['status'] === 'uncertain';
+         $pdfItem = $matchesRecipe || $matchesDraft ? $row : null;
+         if (!$pdfItem)
+            $pdfNotice = $row && $row['status'] === 'reviewed'
+               ? 'This scanned recipe was already marked reviewed.'
+               : 'This scanned recipe proposal could not be found. Open it again from the scan results.';
+      }
+   } catch (PDOException $exception) {
+      // The scan tables may not be migrated yet; keep the editor working without them.
+      $importPending = false;
+      $pdfItem = null;
+      if ($pdfItemId !== false)
+         $pdfNotice = 'This scanned recipe could not be loaded. Please try again later.';
+   }
+}
+
 $editorUrl = 'editrecipe.php' . ($recipeid ? '?recipeid=' . $recipeid : '');
+if ($pdfItem)
+   $editorUrl .= ($recipeid ? '&' : '?') . 'pdf_item=' . (int) $pdfItem['id'];
 if (isset($_POST['save'])) {
    $params = [];
    foreach ($recipeFields as $field => $label) {
@@ -103,6 +144,29 @@ if (isset($_POST['save'])) {
          if ($editingLines)
             save_recipe_lines($dbh, $savedId, $draftRows);
          save_recipe_photos($dbh, $savedId);
+         if ($recipeid) {
+            if (($_POST['pdf_reviewed'] ?? '') === '1') {
+               // An explicit Mark reviewed confirms the cook checked the scanned
+               // recipe; an ordinary save leaves it in Needs review.
+               $dbh->prepare('UPDATE recipes SET import_pending = 0 WHERE id = ? AND import_pending = 1')
+                  ->execute([$recipeid]);
+               if ($pdfItem) {
+                  $dbh->prepare("UPDATE pdf_items SET status = 'reviewed' WHERE id = ? AND recipe = ?")
+                     ->execute([$pdfItemId, $recipeid]);
+               }
+               $dbh->prepare("UPDATE pdf_items SET status = 'reviewed' WHERE recipe = ? AND status = 'new'")
+                  ->execute([$recipeid]);
+            }
+         } elseif ($pdfItem) {
+            // An uncertain scan filled a new draft: link the item to the saved
+            // recipe, and leave it pending for review unless the cook confirmed it.
+            $status = ($_POST['pdf_reviewed'] ?? '') === '1' ? 'reviewed' : 'new';
+            $dbh->prepare('UPDATE pdf_items SET recipe = ?, status = ? WHERE id = ? AND recipe IS NULL AND status = ?')
+               ->execute([$savedId, $status, $pdfItemId, $pdfItem['status']]);
+            if ($status === 'new')
+               $dbh->prepare('UPDATE recipes SET import_pending = 1 WHERE id = ? AND import_pending = 0')
+                  ->execute([$savedId]);
+         }
          $dbh->commit();
          clear_recipe_photo_draft();
          $_SESSION['recipe_editor_saved'] = $savedId;
@@ -248,13 +312,25 @@ ui_start($title, 'recipes', 'recipe-editor.css');
    <?php if ($saved) { ?>
       <p class="notice" role="status">Recipe saved. <a href="editrecipe.php">Add another recipe</a></p>
    <?php } ?>
+   <?php if ($importPending) { ?>
+      <p class="notice" role="status">Imported from PDF. Check the ingredients, directions and nutrition against the scanned pages below.</p>
+   <?php } ?>
+   <?php if ($pdfNotice !== '') { ?>
+      <p class="notice" role="status"><?= h($pdfNotice) ?></p>
+   <?php } ?>
    <?php if ($error !== '') { ?>
       <p class="error" role="alert"><?= h($error) ?><?php if ($incompletePost || ($status === 409 && isset($_POST['save']))) { ?>
          <a href="<?= h($editorUrl) ?>" target="_blank" rel="noopener">Open editor (new tab)</a>
       <?php } ?></p>
    <?php } ?>
+   <?php if ($importPending || $pdfItem) { ?>
+      <div class="panel" id="pdf-review-confirm">
+         <label><input type="checkbox" id="pdf-review-mark" name="pdf_reviewed" value="1" form="recipe-editor-form"> Mark reviewed</label>
+         <p class="muted">Check this box and tap Save recipe to confirm your review. Missing information will still be flagged.</p>
+      </div>
+   <?php } ?>
    <?php if ($importAvailable) { ?>
-      <details class="panel" id="import"<?= $reviewImport || ($_GET['import'] ?? '') === '1' ? ' open' : '' ?> data-has-recipe="<?= $recipeid ? '1' : '0' ?>" data-upload-limit="<?= (int) ini_get('max_file_uploads') ?>">
+      <details class="panel" id="import"<?= $reviewImport || ($_GET['import'] ?? '') === '1' ? ' open' : '' ?> data-has-recipe="<?= $recipeid ? '1' : '0' ?>" data-upload-limit="<?= (int) ini_get('max_file_uploads') ?>"<?= $pdfItem && $pdfAuto ? ' data-pdf-item="' . (int) $pdfItem['id'] . '"' : '' ?>>
          <summary>Import from text or photo</summary>
          <noscript><p>Enable JavaScript to import. You can still enter your recipe below.</p></noscript>
          <div id="recipe-import-controls" hidden>

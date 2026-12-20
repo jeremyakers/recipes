@@ -668,6 +668,45 @@
          }
       });
 
+      // A scanned PDF proposal arrives with its extracted recipe and private
+      // source pages; review.show handles them like an import for saved
+      // recipes, applyRecipe fills a new draft when the scan was uncertain.
+      const pdfItem = importPanel.dataset.pdfItem || '';
+      if (pdfItem) loadPdfItem();
+
+      async function loadPdfItem() {
+         setBusy(true);
+         status.textContent = 'Loading the scanned recipe…';
+         try {
+            const response = await fetch(`pdf-draft.php?item=${encodeURIComponent(pdfItem)}`,
+               {headers: {Accept: 'application/json'}});
+            const result = await response.json();
+            if (typeof result?.error === 'string' && result.error)
+               throw new Error(result.error);
+            if (!response.ok || !Array.isArray(result?.recipe?.lines) || !Array.isArray(result?.pages))
+               throw new Error();
+            const blobs = await Promise.all(result.pages.map(page =>
+               fetch(`pdf-draft.php?item=${encodeURIComponent(pdfItem)}&page=${encodeURIComponent(page)}`)
+                  .then(reply => {
+                     if (!reply.ok) throw new Error();
+                     return reply.blob();
+                  })));
+            const draft = review?.snapshot() ?? null;
+            blobs.forEach(addImage);
+            showMarginNotes(result.recipe.lines);
+            if (review && mode.value === 'review')
+               review.show(result.recipe, Array.from(images.values()), '', draft);
+            else {
+               images.forEach(image => image.attach());
+               applyRecipe(result.recipe, true, null);
+            }
+         } catch (error) {
+            status.textContent = error.message || 'The scanned recipe could not be loaded. Enter it below instead.';
+         } finally {
+            setBusy(false);
+         }
+      }
+
       function blankIngredientRow() {
          return Array.from(rows.children).find(row => Array.from(row.querySelectorAll('input, select'))
             .every(field => field.type === 'checkbox' ? !field.checked : !field.value));
