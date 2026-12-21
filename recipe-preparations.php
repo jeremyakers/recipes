@@ -51,26 +51,44 @@ function preparation_catalog(array $queries, array $ids = []): array
    $forms = [];
    foreach ($queries as $i => $query) {
       [$base, $form] = preparation_split($query);
+      // Plain "scallions" otherwise fills the local result limit with branded
+      // products before USDA's raw spring onions reach the portion matcher.
+      $scallions = preg_match('/^(?:scallions?|green onions?|spring onions?)$/i', $base)
+         && in_array($form, ['', 'raw', 'whole', 'minced', 'chopped', 'finely chopped', 'sliced', 'thinly sliced', 'diced'], true);
+      if ($scallions) {
+         $base = 'scallions raw';
+         if (!$form || $form === 'raw') $searches[$i] = $base;
+      }
       if (!$form || in_array($form, ['cooked','uncooked','raw','baked','boiled','roasted','steamed'], true)) continue;
-      $forms[$i] = [$form, count($searches)];
+      $forms[$i] = [$form, count($searches), $scallions];
       $searches[] = $base;
    }
    $data = usda_catalog_with_coverage($searches, $ids);
-   foreach ($forms as $i => [$form, $extra]) {
+   foreach ($forms as $i => [$form, $extra, $scallions]) {
       $direct = array_column($data['results'][$i], null, 'fdcId');
       $options = array_column($data['results'][$extra], null, 'fdcId') + $direct;
       $sources = $explicit = [];
+      $nutritionOnly = [];
       foreach ($options as $id => $option) {
          if (!isset($data['foods'][$id])) continue;
          $sources[$id] = prepared_food($data['foods'][$id], $form);
          if (isset($sources[$id]['prepared_ounces'])) {
             $explicit[$id] = $option;
          } elseif (!isset($direct[$id]) || !preg_match('/\b' . preg_quote($form, '/') . '\b/i', $option['description'])) {
+            // A different cut rules out the conversion, not the vegetable's
+            // nutrients. Only fall back to the raw vegetable, not prepared foods.
+            if ($scallions && in_array($option['dataType'], ['SR Legacy', 'Foundation'], true)
+                && preg_match('/\bscallions?\b/i', $option['description'])
+                && preg_match('/\braw\b/i', $option['description'])) {
+               $option['coverage'] = usda_coverage($sources[$id]) . " · No $form portion";
+               $nutritionOnly[] = $option;
+            }
             unset($options[$id]);
          }
       }
       $data['results'][$i] = array_slice(array_merge(
          usda_rank_options(array_values($explicit), $sources),
+         $explicit ? [] : $nutritionOnly,
          usda_rank_options(array_values(array_diff_key($options, $explicit)), $sources)
       ), 0, 10);
    }

@@ -88,4 +88,30 @@ expect_preparation(['White mushrooms, whole','White mushrooms, sliced','whole wh
    array_column($prepared['lines'], 'name'), 'do not reuse a different form when the correct one is absent');
 expect_preparation(null, usda_food_details(prepared_food($mushrooms, 'grated'))['ounces_cup'],
    'do not silently substitute the first USDA measure for a different cut');
+// Model the local search limit: branded products crowd out the raw vegetable
+// unless the query specifies raw. USDA measures chopped, not minced, onions.
+function usda_rank_options(array $options, array $foods): array
+{
+   return $options; // At most one candidate per fixture query.
+}
+function usda_catalog_with_coverage(array $queries, array $ids): array
+{
+   $onion = ['fdcId'=>1, 'description'=>'Onions, spring or scallions, raw', 'dataType'=>'SR Legacy',
+      'foodPortions'=>[['amount'=>1, 'gramWeight'=>100, 'modifier'=>'cup, chopped']]];
+   $brand = ['fdcId'=>2, 'description'=>'Scallion cream cheese', 'dataType'=>'Branded'];
+   return ['foods'=>[1=>$onion, 2=>$brand], 'results'=>array_map(static fn($q) => match ($q) {
+      'scallions raw' => [$onion],
+      'scallions', 'scallion cream cheese' => [$brand],
+      default => [],
+   }, $queries)];
+}
+$search = preparation_catalog(['Scallions, minced', 'green onion', 'spring onions, chopped',
+   'scallion cream cheese', 'scallions, cooked']);
+expect_preparation([[1],[1],[1],[2],[]], array_map(static fn($rows) => array_column($rows, 'fdcId'),
+   $search['results']), 'raw scallions without changing branded or cooked searches');
+expect_preparation(true, str_contains($search['results'][0][0]['coverage'], 'No minced portion'), 'flag missing portion');
+expect_preparation(null, usda_food_details(prepared_food($search['foods'][1], 'minced'))['ounces_cup'],
+   'do not copy a chopped weight into minced scallions');
+expect_preparation(100 / 28.349523125, prepared_food($search['foods'][1], 'chopped')['prepared_ounces'],
+   'keep the measured chopped weight');
 echo "Preparation tests passed.\n";
