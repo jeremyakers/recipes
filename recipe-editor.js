@@ -33,6 +33,27 @@
       const key = name.toLowerCase();
       const existing = ingredientsByName.get(key);
       const isNew = name !== '' && !existing;
+      const editLink = row.querySelector('[data-edit-ingredient]');
+      const viewLink = row.querySelector('[data-view-recipe]');
+      const linked = existing && Number(existing.recipe) > 0;
+      editLink.hidden = !existing;
+      viewLink.hidden = !linked;
+      if (existing) {
+         editLink.href = `editingredient.php?ingredientid=${existing.id}&estimate=1`;
+         editLink.setAttribute('aria-label', `Edit ${name} in the ingredient library (new tab)`);
+         editLink.onclick = () => opened.add(existing.id);
+      } else {
+         editLink.removeAttribute('href');
+         editLink.removeAttribute('aria-label');
+         editLink.onclick = null;
+      }
+      if (linked) {
+         viewLink.href = `showrecipe.php?recipeid=${existing.recipe}`;
+         viewLink.setAttribute('aria-label', `View recipe for ${name} (new tab)`);
+      } else {
+         viewLink.removeAttribute('href');
+         viewLink.removeAttribute('aria-label');
+      }
       const blank = blankLibraryNutrition(existing);
       const complete = row.querySelector('[data-complete-existing]');
       const note = row.querySelector('[data-new-ingredient]');
@@ -101,6 +122,9 @@
       const row = template.content.firstElementChild.cloneNode(true);
       const index = String(nextIndex++);
       row.querySelectorAll('[name]').forEach(input => { input.name = input.name.replace('__index__', index); });
+      const name = row.querySelector('[data-ingredient-name]');
+      name.id = `ingredient-name-${index}`;
+      row.querySelector('[data-ingredient-name-label]').htmlFor = name.id;
       const complete = row.querySelector('[data-complete-existing]');
       const help = row.querySelector('[data-complete-existing-option] p');
       help.id = `complete-existing-help-${index}`;

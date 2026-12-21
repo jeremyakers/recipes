@@ -275,9 +275,14 @@ function editor_ingredient_row($index, $row, $units, $nutritionFields, $ingredie
    ?>
    <div class="ingredient-row" data-ingredient-row data-usda-editor>
       <div class="ingredient-row-fields">
-         <label class="field">Ingredient
-             <input name="<?= $prefix ?>[name]" value="<?= h($value('name')) ?>" list="ingredient-options" autocomplete="off" data-ingredient-name data-usda-name>
-         </label>
+         <div class="field">
+            <div class="actions">
+               <label for="ingredient-name-<?= h($index) ?>" data-ingredient-name-label>Ingredient</label>
+               <a<?php if ($existing) { ?> href="editingredient.php?ingredientid=<?= h($existing['id']) ?>&amp;estimate=1" aria-label="Edit <?= h($name) ?> in the ingredient library (new tab)"<?php } ?> data-edit-ingredient target="_blank" rel="noopener"<?= $existing ? '' : ' hidden' ?>>Edit ↗</a>
+               <a<?php if ($existing && (int) $existing['recipe'] > 0) { ?> href="showrecipe.php?recipeid=<?= h($existing['recipe']) ?>" aria-label="View recipe for <?= h($name) ?> (new tab)"<?php } ?> data-view-recipe target="_blank" rel="noopener"<?= $existing && (int) $existing['recipe'] > 0 ? '' : ' hidden' ?>>View recipe ↗</a>
+            </div>
+            <input id="ingredient-name-<?= h($index) ?>" name="<?= $prefix ?>[name]" value="<?= h($value('name')) ?>" list="ingredient-options" autocomplete="off" data-ingredient-name data-usda-name>
+         </div>
          <label class="field">Amount
              <input name="<?= $prefix ?>[amount]" value="<?= h($value('amount')) ?>" placeholder="1/2" data-ingredient-amount>
          </label>
