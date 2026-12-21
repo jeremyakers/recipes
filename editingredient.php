@@ -236,5 +236,5 @@ ui_start($title, 'ingredients', 'ingredient.css');
       <?php } ?>
    <?php } ?>
 </div>
-<?php if ($usdaAvailable) { ?><script src="usda.js" defer></script><?php } ?>
+<?php if ($usdaAvailable) { ?><script src="usda.js?v=<?= filemtime(__DIR__ . '/usda.js') ?>" defer></script><?php } ?>
 <?php ui_end(); ?>

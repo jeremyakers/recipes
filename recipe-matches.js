@@ -194,7 +194,7 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
       const choices = Array.isArray(match.choices) ? match.choices : [];
       if (choices.length && match.status !== 'recipe' && !ingredientsByName.has(key(draft.line.name))) {
          choice = document.createElement('select');
-         const optionLabel = candidate => [candidate.description, candidate.brandOwner || candidate.dataType,
+         const optionLabel = candidate => [candidate.coverage || 'Details not checked', candidate.description, candidate.brandOwner || candidate.dataType,
             `FDC ${candidate.fdcId}`].filter(Boolean).join(' — ');
          choice.add(new Option(match.food ? `Suggested: ${optionLabel(choices.find(c => c.fdcId === match.food.fdcId) || match.food)}` :
             match.existing ? `Suggested: ${match.existing}` : 'Select a candidate', ''));

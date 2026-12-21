@@ -37,6 +37,6 @@ if ($draft === null)
 $ingredients = $draft['usdaOnly'] || !$draft['lines'] ? []
    : dbquery('SELECT name FROM ingredients ORDER BY name', $dbh)->fetchAll(PDO::FETCH_COLUMN);
 $recipes = !$draft['lines'] ? [] : dbquery('SELECT name FROM recipes ORDER BY name', $dbh)->fetchAll(PDO::FETCH_COLUMN);
-$matches = match_recipe_ingredients($draft, $ingredients, $recipes, 'usda_catalog',
+$matches = match_recipe_ingredients($draft, $ingredients, $recipes, 'usda_catalog_with_coverage',
    static fn($body) => ingredient_match_qwen(recipe_import_endpoint(), $body));
 echo json_encode(['matches' => $matches], JSON_INVALID_UTF8_SUBSTITUTE);

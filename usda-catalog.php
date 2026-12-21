@@ -20,6 +20,30 @@ function usda_available(): bool
    return usda_catalog_available() || usda_api_key() !== '';
 }
 
+// Read all candidates in one local batch, never one remote API request per option.
+function usda_catalog_with_coverage(array $queries, array $ids = []): array
+{
+   $data = usda_catalog($queries, $ids);
+   $wanted = [];
+   foreach ($data['results'] as $options)
+      foreach ($options as $option)
+         $wanted[$option['fdcId']] = $option['fdcId'];
+   if (!$wanted) return $data;
+   try {
+      $data['foods'] += usda_catalog([], $wanted)['foods'];
+   } catch (RuntimeException $error) {
+      return $data;
+   }
+   foreach ($data['results'] as &$options) {
+      foreach ($options as &$option) {
+         $raw = $data['foods'][$option['fdcId']] ?? null;
+         if ($raw) $option['coverage'] = usda_coverage($raw);
+      }
+      unset($option);
+   }
+   return $data;
+}
+
 // Pass the whole recipe to one local reader. Ingredient names never enter a shell command.
 function usda_catalog(array $queries, array $ids = []): array
 {

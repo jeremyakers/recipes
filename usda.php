@@ -33,6 +33,22 @@ function usda_search_results(array $data): ?array
    return $results;
 }
 
+// Use the same conversions as Copy nutrition. A serving in mL alone is
+// not a weight, and an explicit zero is different from a missing nutrient.
+function usda_coverage(array $raw): string
+{
+   $details = usda_food_details($raw);
+   if (!$details) return 'Details unavailable';
+   $grams = $details['ounces_cup'] * 28.349523125;
+   $weight = $grams > 0 ? round($grams, 2) . ' g/cup' : 'No cup weight';
+   $available = 0;
+   foreach (['calories', 'carbs', 'fat', 'protein', 'fiber'] as $key)
+      if ($details[$key] !== null) ++$available;
+   $nutrition = $available === 5 ? 'Full nutrition' : "$available/5 nutrients";
+   if (!$details['serving_size']) $nutrition = 'No usable nutrition';
+   return "$weight · $nutrition";
+}
+
 function usda_extract_nutrients(array $food): array
 {
    $values = ['calories' => null, 'carbs' => null, 'fat' => null, 'protein' => null, 'fiber' => null];

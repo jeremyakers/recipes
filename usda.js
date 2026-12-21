@@ -70,7 +70,7 @@
          const choices = widget.querySelector('[data-usda-choice]');
          choices.append(new Option('Select a match', ''));
          for (const food of foods) {
-            const label = [food.description, food.brandOwner || food.dataType, `FDC ${food.fdcId}`].filter(Boolean).join(' — ');
+            const label = [food.coverage || 'Details not checked', food.description, food.brandOwner || food.dataType, `FDC ${food.fdcId}`].filter(Boolean).join(' — ');
             choices.append(new Option(label, food.fdcId));
          }
          widget.querySelector('[data-usda-results]').hidden = false;
@@ -101,6 +101,10 @@
          if (!current()) return;
          if (JSON.stringify(context()) !== JSON.stringify(original) || !match) throw new Error();
          const id = String(match.food?.fdcId);
+         if (match.food && !match.food.serving_size) {
+            status(widget, 'The suggested record has no usable serving weight. Choose a different match.');
+            return;
+         }
          if (match.status !== 'matched' || !Array.from(choices.options).some(item => item.value === id)) {
             status(widget, (match.reason || 'No clear match.') + ' Choose a match manually.');
             return;

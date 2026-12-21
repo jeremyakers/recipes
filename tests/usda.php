@@ -28,6 +28,10 @@ $grain = [
    'labelNutrients' => ['calories' => ['value' => 150]],
 ];
 $details = usda_food_details($grain);
+expect_usda('80 g/cup · Full nutrition', usda_coverage($grain), 'zero fiber is available');
+expect_usda('No cup weight · Full nutrition', usda_coverage(['householdServingFullText' => ''] + $grain), 'serving without volume');
+expect_usda('80 g/cup · 4/5 nutrients', usda_coverage(['foodNutrients' => array_slice($grain['foodNutrients'], 0, 5)] + $grain), 'absent fiber');
+expect_usda('No cup weight · No usable nutrition', usda_coverage(['servingSizeUnit' => 'ml'] + $grain), 'volume is not mass');
 foreach (['description' => 'Rolled oats', 'serving_size' => 40.0, 'calories' => 150.0, 'carbs' => 26.0,
    'fat' => 2.0, 'protein' => 5.0, 'fiber' => 0.0, 'ounces_cup' => 2.821916955966] as $field => $expected) {
    expect_usda($expected, $details[$field], "branded oats $field");

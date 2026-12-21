@@ -45,7 +45,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
                $response = ['error' => 'This food is not in the current USDA release. Search again.'];
             }
          } else {
-            $response = ['foods' => usda_catalog([trim($query)])['results'][0], 'source' => 'local'];
+            $response = ['foods' => usda_catalog_with_coverage([trim($query)])['results'][0], 'source' => 'local'];
          }
       } catch (RuntimeException $e) {
          $status = 503;
@@ -102,7 +102,8 @@ ui_start('USDA FoodData Central Lookup', 'ingredients');
    <?php if ($response['foods']): ?>
       <ul>
          <?php foreach ($response['foods'] as $item): ?>
-            <li><a href="?fdc_id=<?= h($item['fdcId']) ?>"><?= h($item['description']) ?></a>
+            <li><?= h($item['coverage'] ?? 'Details not checked') ?> —
+               <a href="?fdc_id=<?= h($item['fdcId']) ?>"><?= h($item['description']) ?></a>
                <?php if (isset($item['brandOwner'])): ?> (<?= h($item['brandOwner']) ?>)<?php endif ?>
             </li>
          <?php endforeach ?>

@@ -603,8 +603,8 @@ ui_start($title, 'recipes', 'recipe-editor.css');
 <script src="recipe-text-changes.js?v=<?= filemtime(__DIR__ . '/recipe-text-changes.js') ?>" defer></script>
 <script src="recipe-review.js?v=<?= filemtime(__DIR__ . '/recipe-review.js') ?>" defer></script>
 <?php } ?>
-<?php if ($matchingAvailable) { ?><script src="recipe-matches.js" defer></script><?php } ?>
+<?php if ($matchingAvailable) { ?><script src="recipe-matches.js?v=<?= filemtime(__DIR__ . '/recipe-matches.js') ?>" defer></script><?php } ?>
 <script src="recipe-editor.js?v=<?= filemtime(__DIR__ . '/recipe-editor.js') ?>" defer></script>
 <script src="recipe-photos.js" defer></script>
-<?php if ($usdaAvailable) { ?><script src="usda.js" defer></script><?php } ?>
+<?php if ($usdaAvailable) { ?><script src="usda.js?v=<?= filemtime(__DIR__ . '/usda.js') ?>" defer></script><?php } ?>
 <?php ui_end(); ?>

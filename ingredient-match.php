@@ -136,7 +136,7 @@ function ingredient_match_choices(array $results): array
       if (!is_int($id) || $id <= 0 || !is_string($food['description'] ?? null))
          continue;
       $choice = ['fdcId' => $id, 'description' => $food['description']];
-      foreach (['brandOwner', 'dataType'] as $field) {
+      foreach (['brandOwner', 'dataType', 'coverage'] as $field) {
          if (is_string($food[$field] ?? null) && $food[$field] !== '')
             $choice[$field] = $food[$field];
       }
