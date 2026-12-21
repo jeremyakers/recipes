@@ -618,7 +618,7 @@
             const opener = window.opener;
             const id = form.elements.recipeid.value;
             const draft = review.snapshot();
-            function receive(event) {
+            async function receive(event) {
                if (event.origin !== origin || event.source !== opener ||
                    event.data?.type !== 'recipe-import-result' || event.data.id !== id) return;
                const data = event.data;
@@ -627,7 +627,7 @@
                stop();
                history.replaceState(null, '', `editrecipe.php?recipeid=${id}&review=1#import`);
                text.value = data.input;
-               data.images.forEach(addImage);
+               for (const file of data.images) await addImage(file);
                setBusy(false);
                showMarginNotes(data.recipe.lines);
                review.show(data.recipe, Array.from(images.values()), data.input, draft);
@@ -699,7 +699,19 @@
          photoCount.textContent = `${images.size} photo${images.size === 1 ? '' : 's'} added`;
       }
 
-      function addImage(blob) {
+      async function savedDigest(blob) {
+         if (!window.crypto?.subtle) return '';
+         const bytes = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+         return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
+      }
+
+      async function addImage(blob, original = blob) {
+         const digest = await savedDigest(blob);
+         if (digest && Array.from(images.values()).some(image => image.digest === digest)) return;
+         // The picker re-encodes images, whereas PDF review uses the original JPEG.
+         const saved = new Set(Array.from(document.querySelectorAll('#recipe-photo-list [data-photo-digest]'),
+            row => row.dataset.photoDigest).filter(Boolean));
+         const attached = saved.has(digest) || (saved.size > 0 && original !== blob && saved.has(await savedDigest(original)));
          const number = nextImage++;
          const compressedFile = new File([blob], `recipe-${number}.jpg`, {type: blob.type});
          const item = document.createElement('li');
@@ -708,7 +720,7 @@
          const pending = document.createElement('small');
          const url = URL.createObjectURL(compressedFile);
          const image = {
-            file: compressedFile, url, label: `Photo ${number}`, dispatched: false,
+            file: compressedFile, url, digest, label: `Photo ${number}`, dispatched: Boolean(attached),
             attach() {
                if (image.dispatched) return;
                image.dispatched = true;
@@ -718,7 +730,7 @@
          };
          preview.src = url;
          preview.alt = `Photo ${number}`;
-         pending.textContent = 'Ready to read';
+         pending.textContent = attached ? 'Already attached' : 'Ready to read';
          const hold = mode.value === 'review';
          remove.type = 'button';
          remove.className = 'button';
@@ -732,7 +744,7 @@
             images.delete(remove);
             item.remove();
             refreshPhotoCount();
-            if (image.dispatched)
+            if (image.dispatched && !attached)
                document.dispatchEvent(new CustomEvent('recipe-import-remove', {detail: {file: compressedFile}}));
             if (!invalidated) status.textContent = 'Photo removed.';
             choosePhotos.focus();
@@ -764,7 +776,7 @@
                   limitReached = true;
                   continue;
                }
-               addImage(compressed);
+               await addImage(compressed, blob);
                totalSize += compressed.size;
             } catch {
                failed++;
@@ -874,7 +886,7 @@
                      return reply.blob();
                   })));
             const draft = review?.snapshot() ?? null;
-            blobs.forEach(addImage);
+            for (const blob of blobs) await addImage(blob);
             showMarginNotes(result.recipe.lines);
             if (review && mode.value === 'review')
                review.show(result.recipe, Array.from(images.values()), '', draft);
