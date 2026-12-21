@@ -36,3 +36,5 @@
 .price-error {
   color: var(--danger);
 }
+.linked-values dt { font-size: .9rem; color: var(--muted); }
+.linked-values dd { margin: 0; font-weight: 650; }
