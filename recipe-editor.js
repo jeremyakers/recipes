@@ -265,7 +265,7 @@
       }
 
       let weight = 0;
-      let linked = false;
+      const linked = [];
       const problems = [];
       const incomplete = [];
       const totals = Object.fromEntries(nutrients.map(key => [key, 0]));
@@ -314,7 +314,17 @@
             continue;
          }
          if (existing && Number(existing.recipe) > 0) {
-            linked = true;
+            const profile = existing.linked;
+            const portions = profile?.cups_per_serving > 0 && inCup > 0
+               ? amount / inCup / profile.cups_per_serving
+               : amount * weightPerUnit * gramsPerOunce / decimal(profile?.serving_size);
+            if (!profile || !Number.isFinite(portions) || portions <= 0) {
+               problems.push({line, existing, reason: profile ? conversion || 'linked recipe yield' : 'linked recipe nutrition or energy density'});
+               continue;
+            }
+            linked.push(`${line.name}: ${Number(portions.toFixed(3))} servings`);
+            weight += profile.serving_size * portions;
+            for (const key of nutrients) totals[key] += profile[key] * portions;
             continue;
          }
          if (missing.length) {
@@ -328,7 +338,7 @@
             totals[key] += value >= 0 ? value * grams / servingSize : NaN;
          }
       }
-      const ready = draft.length > 0 && servings > 0 && !linked && !problems.length;
+      const ready = draft.length > 0 && servings > 0 && !problems.length;
       issues.replaceChildren();
       issues.hidden = !problems.length;
       for (const {line, existing, reason, selector} of problems) {
@@ -360,8 +370,8 @@
       const status = !draft.length ? 'Add ingredients to see estimates.'
          : !(servings > 0) ? 'Enter a serving count to see estimates.'
          : problems.length ? 'Choose an ingredient to fix missing details. Some library entries open in a new tab.'
-         : linked ? 'For linked recipes, use the saved calculation below.'
          : useDraft.disabled ? 'Missing nutrient values. Use 0 only when the label says zero.'
+         : linked.length ? `Includes linked recipes (${linked.join('; ')}). Their weights are estimated from calories and energy density.`
          : 'Based on the current ingredients and servings.';
       if (status !== draftStatus.textContent) draftStatus.textContent = status;
       if (!warning.hidden) renderSaveWarning(incomplete);

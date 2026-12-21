@@ -233,7 +233,7 @@ if ($recipeid && !$editingLines) {
 }
 $unitData = dbquery('SELECT id, sname, multiplier, in_cup FROM units ORDER BY id', $dbh)->fetchAll();
 $units = array_column($unitData, 'sname', 'id');
-$ingredientData = dbquery('SELECT id, name, "size", units, recipe, serving_size, calories, carbs, fat, protein, fiber, ounces_cup FROM ingredients ORDER BY name, id', $dbh)->fetchAll();
+$ingredientData = estimate_ingredients($dbh);
 $ingredientNames = array_column($ingredientData, 'name');
 $ingredientsByName = [];
 foreach ($ingredientData as $ingredient)
@@ -566,7 +566,7 @@ ui_start($title, 'recipes', 'recipe-editor.css');
    <?php if ($recipeid) { ?>
       <section class="panel" id="saved-ingredient-totals" aria-labelledby="saved-nutrition-heading">
          <h2 id="saved-nutrition-heading">Calculated nutrition per serving</h2>
-         <p class="muted">Based on saved ingredients and servings, not unsaved changes.</p>
+         <p class="muted">Based on saved ingredients and servings. For linked recipes with a stated serving volume, weight is estimated from calories and energy density.</p>
          <details>
             <summary>Saved ingredient costs and total weight</summary>
             <div class="table-wrap"><table>

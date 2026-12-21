@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/linked-nutrition.php';
 $db_config = [];
 $app_config = [];
 if (is_file(__DIR__ . '/config.local.php'))
@@ -341,8 +342,10 @@ function db_fetch_array($result)
 	 . "FROM ingredients, recipe_ingredients, units, recipes "
 	 . "WHERE recipe_ingredients.recipe = $recipeid AND recipes.id = recipe_ingredients.recipe AND ingredients.id = recipe_ingredients.ingredient AND units.id = recipe_ingredients.unit "
 	 . "ORDER BY ingredients.recipe, pos"; */
-      $query = "SELECT v.* FROM v_recipe_ingredients v JOIN recipe_ingredients ri
+      $profiles = null;
+      $query = "SELECT v.*, u.in_cup FROM v_recipe_ingredients v JOIN recipe_ingredients ri
                 ON ri.recipe = v.recipe AND ri.ingredient = v.ingredient
+                JOIN units u ON u.id = ri.unit
                 WHERE v.recipe = ? ORDER BY ri.pos, ri.ingredient";
       $result = dbquery($query, $dbh, [$recipeid]);
       while(($row = db_fetch_array($result)))
@@ -383,6 +386,31 @@ function db_fetch_array($result)
                $iname = "<a href=\"editingredient.php?returnrecipe=$recipeid&amp;ingredientid=$ingredient\">$iname</a>";
             echo "<tr><td>$iname <span class=\"muted\">(amount unknown)</span>$edittext<td>—$commenttext";
             continue;
+         }
+         if ($recipe) {
+            $profiles ??= linked_profiles($dbh);
+            $profile = $profiles[$recipe] ?? null;
+            if ($profile && $profile['cups_per_serving'] && $row['in_cup'] > 0) {
+               $portions = $amount * $portion_mult / $row['in_cup'] / $profile['cups_per_serving'];
+               $mass = $profile['serving_size'] * $portions;
+               $total_oz += $mass / 28.3495231;
+               $total_calories += $profile['calories'] * $portions;
+               $total_carbs += $profile['carbs'] * $portions;
+               $total_fat += $profile['fat'] * $portions;
+               $total_protein += $profile['protein'] * $portions;
+               $total_fiber += $profile['fiber'] * $portions;
+               $total_cost += $icost * $portion_mult;
+               ++$count;
+               $statistic = match ((int)$display) {
+                  1 => round($mass / 28.3495231, 2),
+                  2 => round($portions, 2),
+                  3 => round($profile['calories'] * $portions, 1),
+                  4 => round($profile['calories'] / $profile['serving_size'], 2),
+                  default => '—',
+               };
+               echo "<tr><td>$amount $sname <a href=\"showrecipe.php?recipeid=$recipe\">$iname</a> (linked recipe)$edittext<td>$statistic$commenttext";
+               continue;
+            }
          }
 	 if($recipe)
 	 {
