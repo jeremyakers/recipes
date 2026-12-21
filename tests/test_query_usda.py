@@ -109,6 +109,17 @@ class QueryUSDATest(unittest.TestCase):
         results = json.loads(response.stdout)["results"]
         self.assertEqual([matches[0]["fdcId"] for matches in results], [13, 13])
 
+    def test_flavored_products_cannot_crowd_out_plain_scallions(self) -> None:
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("INSERT INTO food VALUES (100,'sr_legacy_food','Onions, spring or scallions, raw')")
+            db.execute("INSERT INTO food_search(rowid,description,brand) VALUES (100,'Onions, spring or scallions, raw','')")
+            for number in range(101, 115):
+                label = f"Scallion cream cheese {number}"
+                db.execute("INSERT INTO food VALUES (?, 'branded_food', ?)", (number, label))
+                db.execute("INSERT INTO food_search(rowid,description,brand) VALUES (?, ?, '')", (number, label))
+        result = self.run_reader('{"queries":["scallions"],"ids":[]}')
+        self.assertIn(100, [entry["fdcId"] for entry in json.loads(result.stdout)["results"][0]])
+
     def test_plural_brand_query_keeps_the_named_food_among_many_singular_variants(self) -> None:
         with closing(sqlite3.connect(self.database)) as db, db:
             for food_id in range(100, 230):

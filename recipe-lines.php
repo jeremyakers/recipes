@@ -1,5 +1,10 @@
 <?php
 
+// The legacy library stores missing values as zero. A positive serving size
+// or any recorded nutrient means this is not a blank import.
+const EMPTY_INGREDIENT_SQL = 'recipe = 0 AND serving_size <= 0 AND calories = 0
+   AND carbs = 0 AND fat = 0 AND protein = 0 AND fiber = 0';
+
 function recipe_lines($dbh, $recipeid)
 {
    $query = $dbh->prepare('SELECT i.name, ri.amount, ri.unit, ri.comment, u.sname
@@ -54,6 +59,7 @@ function recipe_line_rows($rows)
       $unit = $row['unit'] ?? '';
       $comment = $row['comment'] ?? '';
       $nutrition = $row['nutrition'] ?? [];
+      $complete = $row['complete_existing'] ?? null;
       if (!is_string($name) || !is_string($comment)
           || !(is_string($amount) || is_int($amount) || is_float($amount))) {
          throw new InvalidArgumentException("Ingredient line $line is invalid.");
@@ -74,7 +80,7 @@ function recipe_line_rows($rows)
       if (($row['unmeasured'] ?? '') === '1' && $amount === '' && $unit === '') {
          $lines[$line] = [
             'name' => $name, 'amount' => 0, 'unit' => null, 'comment' => $comment,
-            'nutrition' => $nutrition,
+            'nutrition' => $nutrition, 'complete_existing' => $complete,
          ];
          continue;
       }
@@ -87,7 +93,7 @@ function recipe_line_rows($rows)
       }
       $lines[$line] = [
          'name' => $name, 'amount' => $amount, 'unit' => $unit, 'comment' => $comment,
-         'nutrition' => $nutrition,
+         'nutrition' => $nutrition, 'complete_existing' => $complete,
       ];
    }
    return $lines;
@@ -147,7 +153,26 @@ function save_recipe_lines($dbh, $recipeid, $rows)
    foreach ($lines as $line => $row) {
       $findIngredient->execute([$row['name']]);
       $ingredient = $findIngredient->fetch(PDO::FETCH_ASSOC);
-      if ($ingredient) {
+      if ($row['complete_existing'] !== null) {
+         $id = filter_var($row['complete_existing'], FILTER_VALIDATE_INT);
+         if (!$ingredient || !$id || $id !== (int) $ingredient['id'])
+            throw new InvalidArgumentException("Ingredient line $line: the library entry changed. Check the name before applying nutrition.");
+         $nutrition = $row['nutrition'];
+         $values = recipe_line_nutrition($nutrition, $line);
+         $entered = false;
+         foreach (['calories', 'carbs', 'fat', 'protein', 'fiber'] as $key)
+            $entered = $entered || trim((string) ($nutrition[$key] ?? '')) !== '';
+         if ($values[1] <= 0 || !$entered)
+            throw new InvalidArgumentException("Ingredient line $line: enter a serving weight and nutrition, or uncheck the library update.");
+         // Never overwrite another editor's work, or an existing conversion.
+         $update = $dbh->prepare('UPDATE ingredients SET `size` = IF(`size` > 0, `size`, ?),
+            serving_size = ?, calories = ?, carbs = ?, fat = ?, protein = ?, fiber = ?,
+            ounces_cup = IF(ounces_cup > 0, ounces_cup, ?)
+            WHERE id = ? AND name = ? AND ' . EMPTY_INGREDIENT_SQL);
+         $update->execute([...$values, $id, $row['name']]);
+         if (!$update->rowCount())
+            throw new InvalidArgumentException("Ingredient line $line: nutrition has already changed. Nothing was overwritten. Reload to use the latest values.");
+      } elseif ($ingredient) {
          $id = $ingredient['id'];
       } else {
          $createIngredient->execute([$row['name'], ...recipe_line_nutrition($row['nutrition'], $line)]);

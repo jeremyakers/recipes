@@ -1,6 +1,7 @@
 <?php
 require __DIR__ . '/header.php';
 require_once __DIR__ . '/pdf-common.php';
+require_once __DIR__ . '/recipe-lines.php';
 
 if(($_GET['clear'] ?? null) === '1')
 {
@@ -136,7 +137,8 @@ $needsReview = ($_SESSION['needs_review'] ?? '0') === '1';
                     WHERE matches_.recipe = recipes.id AND matches_.ingredient IN (' . implode(', ', array_fill(0, count($ingredients), '?')) . '))';
       $params = array_merge($params, $ingredients);
    }
-   $instructions = $needsReview ? 'MAX(recipes.instructions) AS instructions,' : '';
+   $instructions = $needsReview ? 'MAX(recipes.instructions) AS instructions,
+       MAX(recipe_ingredients.ingredient IN (SELECT id FROM ingredients WHERE ' . EMPTY_INGREDIENT_SQL . ')) AS blank_ingredient,' : '';
    $query = "SELECT recipes.id id, $instructions MAX(recipes.import_pending) AS pending, MAX(category) mycategory,
        MAX(categories.name) category_name, MAX(recipes.name) recipe_name,
        MAX(\"time\") recipe_time, MAX(servings) servings, MAX(calories) calories,
@@ -164,6 +166,8 @@ $needsReview = ($_SESSION['needs_review'] ?? '0') === '1';
             $hasNutrition = $hasNutrition || (float) $row[$field] != 0;
          if (!$hasNutrition)
             $missing[] = 'nutrition';
+         if ($row['blank_ingredient'])
+            $missing[] = 'ingredient nutrition';
          if ($missing || $row['pending'])
             $reviewRows[] = ['id' => $row['id'], 'name' => $row['recipe_name'], 'pending' => $row['pending'], 'missing' => implode(', ', $missing)];
       }

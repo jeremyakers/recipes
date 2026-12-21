@@ -247,8 +247,8 @@ def search_foods(db: sqlite3.Connection, name: str) -> list[FoodSummary]:
     hits = list(latest.values())
     hits.sort(key=lambda hit: hit.relevance(groups))
     # Leave a choice from the other collections when they also matched.
-    chosen = hits[:RESULT_LIMIT - 2]
-    for data_type in ("survey_fndds_food", "branded_food"):
+    chosen = hits[:RESULT_LIMIT - 4]
+    for data_type in ("foundation_food", "sr_legacy_food", "survey_fndds_food", "branded_food"):
         if not any(hit.data_type == data_type for hit in chosen):
             alternative = next((hit for hit in hits if hit.data_type == data_type), None)
             if alternative is not None:

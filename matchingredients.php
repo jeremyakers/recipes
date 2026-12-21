@@ -1,6 +1,7 @@
 <?php
 require __DIR__ . '/header.php';
 require_once __DIR__ . '/ingredient-match.php';
+require_once __DIR__ . '/recipe-lines.php';
 require_once __DIR__ . '/usda-catalog.php';
 
 header('Content-Type: application/json; charset=utf-8');
@@ -35,7 +36,7 @@ if ($draft === null)
 
 // Use the reader opened by header.php; only the normal editor save modifies data.
 $ingredients = $draft['usdaOnly'] || !$draft['lines'] ? []
-   : dbquery('SELECT name FROM ingredients ORDER BY name', $dbh)->fetchAll(PDO::FETCH_COLUMN);
+   : dbquery('SELECT name FROM ingredients WHERE NOT (' . EMPTY_INGREDIENT_SQL . ') ORDER BY name', $dbh)->fetchAll(PDO::FETCH_COLUMN);
 $recipes = !$draft['lines'] ? [] : dbquery('SELECT name FROM recipes ORDER BY name', $dbh)->fetchAll(PDO::FETCH_COLUMN);
 $matches = match_recipe_ingredients($draft, $ingredients, $recipes, 'usda_catalog_with_coverage',
    static fn($body) => ingredient_match_qwen(recipe_import_endpoint(), $body));
