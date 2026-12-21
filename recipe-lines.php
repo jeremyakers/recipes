@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/recipe-links.php';
 
 // The legacy library stores missing values as zero. A positive serving size
 // or any recorded nutrient means this is not a blank import.
@@ -196,4 +197,5 @@ function save_recipe_lines($dbh, $recipeid, $rows)
    foreach ($assignments as $id => $assignment) {
       (isset($existing[$id]) ? $update : $insert)->execute($assignment);
    }
+   recipe_links($dbh, (int)$recipeid);
 }

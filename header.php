@@ -377,7 +377,9 @@ function db_fetch_array($result)
          if ((float) $amount === 0.0 && $row['sname'] === 'count') {
             $missing[] = $row['name'];
             ++$count;
-            if ($can_edit)
+            if ($recipe)
+               $iname = "<a href=\"showrecipe.php?recipeid=$recipe\">$iname</a>";
+            elseif ($can_edit)
                $iname = "<a href=\"editingredient.php?returnrecipe=$recipeid&amp;ingredientid=$ingredient\">$iname</a>";
             echo "<tr><td>$iname <span class=\"muted\">(amount unknown)</span>$edittext<td>—$commenttext";
             continue;
@@ -385,6 +387,11 @@ function db_fetch_array($result)
 	 if($recipe)
 	 {
 	    echo "<TR><TD>$amount $sname <B><A HREF=\"showrecipe.php?recipeid=$recipe\">$iname:</A></B>$edittext<TD>--$commenttext\n";
+            if (!$iamount) {
+               $missing[] = $row['name'];
+               ++$count;
+               continue;
+            }
 	    list($ounces, $cost, $icount, $calories, $carbs, $fat, $protein, $fiber, $nestedMissing) = print_ingredient_rows($recipe, $edit, $ingredient, $iamount * $portion_mult, $full, $display, $parents);
 	    $missing = array_merge($missing, $nestedMissing);
 	    if (!$iamount || !$icount)

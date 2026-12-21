@@ -37,7 +37,7 @@ ui_start('Fill missing ingredient data', $job === '' ? 'ingredients' : 'recipes'
 
 <section class="panel" id="repair-review" aria-labelledby="repair-review-heading" hidden>
    <h2 id="repair-review-heading">Needs manual review (<span id="repair-review-count">0</span>)</h2>
-   <p>These ingredients won’t be changed by this tool. Open an ingredient to review it in the editor.</p>
+   <p>These ingredients won’t be changed by this tool. Open an ingredient to edit it, or <a href="link-recipes.php">review recipe links</a>.</p>
    <ul class="repair-list" id="repair-unresolved"></ul>
 </section>
 <script src="repair.js?v=<?= filemtime(__DIR__ . '/repair.js') ?>" defer></script>

@@ -138,6 +138,12 @@ incomplete. An ordinary measured ingredient still requires a positive amount.
 
 ## USDA FoodData Central
 
+When saving or importing recipes, an ingredient without nutrition can link
+to a recipe with a unique matching title. This also works if the referenced
+recipe is added later. Use **Ingredients → Link recipes** to confirm similar
+titles. Existing links and recorded nutrients are preserved. A link is not
+a serving measurement: estimates still require amounts and usable weights.
+
 From **Ingredients → Fill missing data**, preview changes across the library.
 The same action on a PDF results page limits the scan to ingredients used in
 saved recipes linked to that import. Changes still apply to shared library
