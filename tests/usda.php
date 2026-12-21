@@ -1,5 +1,6 @@
 <?php
 require __DIR__ . '/../usda.php';
+require_once __DIR__ . '/../usda-catalog.php';
 
 function expect_usda($expected, $actual, string $label): void
 {
@@ -28,9 +29,22 @@ $grain = [
    'labelNutrients' => ['calories' => ['value' => 150]],
 ];
 $details = usda_food_details($grain);
+$ranked = usda_rank_options([['fdcId'=>1], ['fdcId'=>2], ['fdcId'=>3], ['fdcId'=>4]], [
+   1 => ['householdServingFullText' => ''] + $grain,
+   2 => ['foodNutrients' => array_slice($grain['foodNutrients'], 0, 5)] + $grain,
+   3 => $grain,
+   4 => ['servingSizeUnit' => 'ml'] + $grain,
+]);
+expect_usda([3, 2, 1, 4], array_column($ranked, 'fdcId'), 'full and near-complete measured foods first');
 expect_usda('80 g/cup · Full nutrition', usda_coverage($grain), 'zero fiber is available');
 expect_usda('No cup weight · Full nutrition', usda_coverage(['householdServingFullText' => ''] + $grain), 'serving without volume');
 expect_usda('80 g/cup · 4/5 nutrients', usda_coverage(['foodNutrients' => array_slice($grain['foodNutrients'], 0, 5)] + $grain), 'absent fiber');
+$partial = usda_food_details(['foodNutrients' => array_slice($grain['foodNutrients'], 0, 5)] + $grain);
+expect_usda('fiber', $partial['assumed_zero'], 'distinguish absent fiber from label zero');
+expect_usda(0.0, $partial['fiber'], 'use zero in draft');
+expect_usda(false, isset($details['assumed_zero']), 'reported zero needs no estimate');
+$noEnergy = usda_food_details(['foodNutrients' => array_slice($grain['foodNutrients'], 2)] + $grain);
+expect_usda(null, $noEnergy['calories'], 'do not fabricate a zero calorie count');
 expect_usda('No cup weight · No usable nutrition', usda_coverage(['servingSizeUnit' => 'ml'] + $grain), 'volume is not mass');
 foreach (['description' => 'Rolled oats', 'serving_size' => 40.0, 'calories' => 150.0, 'carbs' => 26.0,
    'fat' => 2.0, 'protein' => 5.0, 'fiber' => 0.0, 'ounces_cup' => 2.821916955966] as $field => $expected) {

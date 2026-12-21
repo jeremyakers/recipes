@@ -134,7 +134,7 @@
    function previewFood(widget, food, state) {
       const preview = widget.querySelector('[data-usda-preview]');
       const values = Object.entries(nutrients).map(([key, label]) =>
-         `${label}: ${food[key] == null ? 'not available' : Number(food[key].toPrecision(5))}`);
+         `${label}: ${food[key] == null ? 'not available' : Number(food[key].toPrecision(5))}${food.assumed_zero === key ? ' (assumed)' : ''}`);
       const volume = hasVolume(food) ? `Weight per cup: ${Number(food.ounces_cup.toFixed(3))} oz.` : manualVolume;
       preview.querySelector('[data-usda-details]').textContent =
          `${food.description} — per serving: ${values.join('; ')}. ${volume}`;

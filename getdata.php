@@ -95,7 +95,7 @@ ui_start('USDA FoodData Central Lookup', 'ingredients');
       <?php foreach (['serving_size' => 'Serving size (g)', 'calories' => 'Calories (kcal)', 'carbs' => 'Carbs (g)',
          'fat' => 'Fat (g)', 'protein' => 'Protein (g)', 'fiber' => 'Fiber (g)', 'ounces_cup' => 'Weight per cup (oz)'] as $field => $label): ?>
          <dt><?= h($label) ?></dt>
-         <dd><?= h($response['food'][$field] ?? 'Not available') ?></dd>
+         <dd><?= h($response['food'][$field] ?? 'Not available') ?><?= ($response['food']['assumed_zero'] ?? '') === $field ? ' (assumed)' : '' ?></dd>
       <?php endforeach ?>
    </dl>
 <?php elseif (isset($response['foods'])): ?>

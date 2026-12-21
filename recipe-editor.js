@@ -14,37 +14,68 @@
    });
    const units = new Map(estimateData.units.map(unit => [String(unit.id), unit]));
    const hiddenMeasures = new WeakMap();
+   const rowNames = new WeakMap();
+   const nutrients = ['calories', 'carbs', 'fat', 'protein', 'fiber'];
    let nextIndex = rows.children.length;
    let refreshMatches;
 
+   function blankLibraryNutrition(ingredient) {
+      return ingredient && decimal(ingredient.recipe) === 0 && decimal(ingredient.serving_size) <= 0
+         && nutrients.every(key => decimal(ingredient[key]) === 0);
+   }
+
+   function clearNutrition(row) {
+      for (const input of row.querySelectorAll('[data-ingredient-nutrient]')) input.value = '';
+   }
+
    function updateIngredient(row) {
       const name = row.querySelector('[data-ingredient-name]').value.trim();
-      const isNew = name !== '' && !ingredientsByName.has(name.toLowerCase());
+      const key = name.toLowerCase();
+      const existing = ingredientsByName.get(key);
+      const isNew = name !== '' && !existing;
+      const blank = blankLibraryNutrition(existing);
+      const complete = row.querySelector('[data-complete-existing]');
       const note = row.querySelector('[data-new-ingredient]');
       const fields = row.querySelector('[data-new-nutrition]');
+      if ((rowNames.has(row) && rowNames.get(row) !== key) ||
+          (complete.checked && (!blank || complete.value !== String(existing.id)))) {
+         complete.checked = false;
+         clearNutrition(row);
+      }
+      rowNames.set(row, key);
+      row.querySelector('[data-complete-existing-option]').hidden = complete.disabled = !blank;
+      complete.value = blank ? existing.id : '';
       const message = !name ? '' : isNew
          ? 'New ingredient — saving this recipe will add it to your ingredient library.'
          : 'Existing ingredient — already in your ingredient library.';
       if (note.textContent !== message) note.textContent = message;
-      fields.hidden = fields.disabled = !isNew;
+      fields.hidden = fields.disabled = !(isNew || complete.checked);
+      for (const key of ['size', 'ounces_cup']) {
+         const conversion = fields.querySelector(`[data-ingredient-nutrient="${key}"]`);
+         conversion.disabled = Boolean(complete.checked && decimal(existing[key]) > 0);
+         if (conversion.disabled) conversion.value = existing[key];
+      }
+      const weightLabel = fields.querySelector('[data-item-weight-label]');
+      const weightText = complete.checked && decimal(existing.units) > 1 ? 'Package weight (oz)' : 'Weight per item (oz)';
+      if (weightLabel.textContent !== weightText) weightLabel.textContent = weightText;
    }
 
    function prepareRow(row) {
       row.querySelector('[data-remove-ingredient]').hidden = false;
       updateIngredient(row);
       updateMeasure(row);
-      updateSummary(row);
    }
 
-   function updateSummary(row) {
+   function updateSummary(row, {name, existing, complete, missing} = {}) {
       const details = row.querySelector('summary');
-      const name = row.querySelector('[data-ingredient-name]').value.trim();
       const summary = row.querySelector('[data-ingredient-summary]');
       const extras = [];
-      const fields = row.querySelector('[data-new-nutrition]');
-      if (name) extras.push(fields.disabled ? 'Existing' : 'New');
-      if (!fields.disabled && Array.from(fields.querySelectorAll('[data-ingredient-nutrient]')).some(field => field.value !== ''))
-         extras.push('nutrition entered');
+      if (name) {
+         extras.push(existing ? 'Existing' : 'New');
+         if (complete) extras.push('library update pending');
+         if (missing?.length) extras.push(`missing ${missing.join(', ')}`);
+         else if (!existing || complete) extras.push('nutrition entered');
+      }
       if (row.querySelector('[data-ingredient-unmeasured]').checked) extras.push('amount unknown');
       if (row.querySelector('[data-ingredient-comment]').value.trim()) extras.push('note added');
       const text = extras.length ? '— ' + extras.join(' · ') : '';
@@ -70,6 +101,10 @@
       const row = template.content.firstElementChild.cloneNode(true);
       const index = String(nextIndex++);
       row.querySelectorAll('[name]').forEach(input => { input.name = input.name.replace('__index__', index); });
+      const complete = row.querySelector('[data-complete-existing]');
+      const help = row.querySelector('[data-complete-existing-option] p');
+      help.id = `complete-existing-help-${index}`;
+      complete.setAttribute('aria-describedby', help.id);
       rows.append(row);
       prepareRow(row);
       empty.hidden = true;
@@ -83,17 +118,15 @@
       refreshEstimates();
    });
    rows.addEventListener('change', function (event) {
-      if (!event.target.matches('[data-ingredient-unmeasured]')) return;
       const row = event.target.closest('[data-ingredient-row]');
-      updateMeasure(row);
-      updateSummary(row);
+      if (event.target.matches('[data-ingredient-unmeasured]')) updateMeasure(row);
+      else if (event.target.matches('[data-complete-existing]')) {
+         if (!event.target.checked) clearNutrition(row);
+      } else if (!event.target.matches('[data-ingredient-name], [data-ingredient-unit]')) return;
       refreshEstimates();
    });
    rows.addEventListener('input', function (event) {
-      const row = event.target.closest('[data-ingredient-row]');
-      if (event.target.matches('[data-ingredient-name]')) updateIngredient(row);
-      if (event.target.matches('[data-ingredient-name], [data-ingredient-comment], [data-ingredient-nutrient]')) updateSummary(row);
-      if (event.target.matches('[data-ingredient-name], [data-ingredient-amount], [data-ingredient-unit], [data-ingredient-nutrient]'))
+      if (event.target.matches('[data-ingredient-name], [data-ingredient-amount], [data-ingredient-unit], [data-ingredient-comment], [data-ingredient-nutrient]'))
          refreshEstimates();
    });
    rows.addEventListener('click', function (event) {
@@ -108,7 +141,6 @@
    });
 
    const gramsPerOunce = 28.3495231;
-   const nutrients = ['calories', 'carbs', 'fat', 'protein', 'fiber'];
    const servingsInput = document.querySelector('[name=servings]');
    const estimatedValues = Array.from(document.querySelectorAll('[data-draft-nutrient]'));
    const draftStatus = document.getElementById('draft-estimate-status');
@@ -132,6 +164,58 @@
    const useDraft = document.getElementById('use-draft-estimates');
    const useSaved = document.getElementById('use-calculated-nutrition');
    const savedStatus = document.getElementById('saved-estimate-status');
+   const form = document.getElementById('recipe-editor-form');
+   const saveButton = form.querySelector('.save-recipe button[type=submit]');
+   const warning = document.getElementById('ingredient-save-warning');
+   const warningHeading = document.getElementById('ingredient-save-warning-heading');
+   const saveIssues = document.getElementById('ingredient-save-issues');
+   const matchAll = document.getElementById('match-ingredients');
+   let saveAnyway = false;
+
+   function editIngredient(line, selector) {
+      line.row.querySelector('details').open = true;
+      const field = line.row.querySelector(`${selector}:not(:disabled)`) || line.row.querySelector('[data-ingredient-name]');
+      field.focus({preventScroll: true});
+      field.scrollIntoView({block: 'center'});
+   }
+
+   function renderSaveWarning(incomplete) {
+      warning.hidden = !incomplete.length;
+      saveIssues.replaceChildren();
+      for (const {line, reason, selector} of incomplete) {
+         const item = document.createElement('li');
+         const edit = document.createElement('button');
+         edit.type = 'button';
+         edit.textContent = `Edit ${line.name}`;
+         edit.addEventListener('click', () => editIngredient(line, selector));
+         item.append(edit, ` — missing ${reason}`);
+         saveIssues.append(item);
+      }
+   }
+
+   form.addEventListener('submit', event => {
+      if (saveAnyway) return;
+      const incomplete = refreshEstimates();
+      if (!incomplete.length) return;
+      event.preventDefault();
+      if (warning.hidden) renderSaveWarning(incomplete);
+      warningHeading.focus();
+      warning.scrollIntoView({block: 'start'});
+   });
+   document.getElementById('ingredient-save-anyway').addEventListener('click', () => {
+      if (warning.hidden || saveButton.disabled) return;
+      saveAnyway = true;
+      try {
+         form.requestSubmit(saveButton);
+      } finally {
+         saveAnyway = false;
+      }
+   });
+   document.getElementById('ingredient-save-match')?.addEventListener('click', () => {
+      matchAll.scrollIntoView({block: 'start'});
+      matchAll.focus({preventScroll: true});
+      matchAll.click();
+   });
 
    function decimal(value) {
       const text = String(value ?? '').trim();
@@ -150,53 +234,94 @@
    }
 
    const savedKey = JSON.stringify(estimateData.savedRows.map(rowKey));
+   const savedLines = new Map(estimateData.savedRows.map(line => [line.name.toLowerCase(), line]));
+
+   function changedLine(line) {
+      const saved = savedLines.get(line.name.toLowerCase());
+      return !saved || JSON.stringify(rowKey(line)) !== JSON.stringify(rowKey(saved)) ||
+         line.unmeasured !== (saved.unmeasured === '1') || line.comment !== (saved.comment ?? '');
+   }
+
    function refreshEstimates() {
       const servings = decimal(servingsInput.value);
-      const draft = Array.from(rows.children, row => ({
-         row,
-         name: row.querySelector('[data-ingredient-name]').value.trim(),
-         amount: row.querySelector('[data-ingredient-amount]').value.trim(),
-         unit: row.querySelector('[data-ingredient-unit]').value,
-         unmeasured: row.querySelector('[data-ingredient-unmeasured]').checked,
-      })).filter(line => line.name || line.amount);
+      const draft = Array.from(rows.children, row => {
+         updateIngredient(row);
+         const line = {
+            row,
+            name: row.querySelector('[data-ingredient-name]').value.trim(),
+            amount: row.querySelector('[data-ingredient-amount]').value.trim(),
+            unit: row.querySelector('[data-ingredient-unit]').value,
+            comment: row.querySelector('[data-ingredient-comment]').value,
+            unmeasured: row.querySelector('[data-ingredient-unmeasured]').checked,
+            complete: row.querySelector('[data-complete-existing]').checked,
+         };
+         if (!line.name) updateSummary(row);
+         return line;
+      }).filter(line => line.name || line.amount);
       if (useSaved) {
-         useSaved.disabled = JSON.stringify(draft.map(rowKey)) !== savedKey || servings !== decimal(estimateData.savedServings);
+         useSaved.disabled = draft.some(line => line.complete) || JSON.stringify(draft.map(rowKey)) !== savedKey ||
+            servings !== decimal(estimateData.savedServings);
          savedStatus.hidden = !useSaved.disabled;
       }
 
       let weight = 0;
       let linked = false;
       const problems = [];
+      const incomplete = [];
       const totals = Object.fromEntries(nutrients.map(key => [key, 0]));
       for (const line of draft) {
          const existing = ingredientsByName.get(line.name.toLowerCase());
+         const blank = blankLibraryNutrition(existing);
+         const inline = !existing || line.complete;
          const unit = units.get(line.unit);
          const amount = ingredientAmount(line.amount);
-         if (line.unmeasured || !line.name || !unit || !Number.isFinite(amount) || amount <= 0) {
-            problems.push({line, reason: !line.name ? 'ingredient name' : !unit && !line.unmeasured ? 'unit' : 'amount'});
+         const measured = !line.unmeasured && unit && Number.isFinite(amount) && amount > 0;
+         const data = inline ? Object.fromEntries(Array.from(line.row.querySelectorAll('[data-ingredient-nutrient]'),
+            field => [field.dataset.ingredientNutrient, field.value])) : existing;
+         const inCup = decimal(unit?.in_cup);
+         const multiplier = decimal(unit?.multiplier);
+         const cupWeight = decimal(line.complete && decimal(existing.ounces_cup) > 0 ? existing.ounces_cup : data.ounces_cup);
+         const itemWeight = decimal(line.complete && decimal(existing.size) > 0 ? existing.size : data.size) /
+            (existing ? decimal(existing.units) : 1);
+         const weightPerUnit = inCup > 0 ? cupWeight / inCup : multiplier === 0 ? itemWeight : multiplier;
+         const servingSize = decimal(data.serving_size);
+         const missing = [];
+         const conversion = measured && (!Number.isFinite(weightPerUnit) || weightPerUnit <= 0)
+            ? inCup > 0 ? 'weight per cup' : multiplier === 0 ? 'weight per item' : 'weight conversion' : '';
+         const missingNutrients = inline ? nutrients.filter(key => !(decimal(data[key]) >= 0)) : [];
+         if (blank && !line.complete) missing.push('nutrition (blank library entry)');
+         else {
+            if (!(servingSize > 0)) missing.push('serving size (g)');
+            if (missingNutrients.length) missing.push(...missingNutrients);
+         }
+         if (conversion) missing.push(conversion);
+         const selector = !line.name ? '[data-ingredient-name]'
+            : blank && !line.complete ? '[data-complete-existing]'
+            : !(servingSize > 0) ? '[data-ingredient-nutrient="serving_size"]'
+            : missingNutrients.length ? `[data-ingredient-nutrient="${missingNutrients[0]}"]`
+            : conversion === 'weight per cup' ? '[data-ingredient-nutrient="ounces_cup"]'
+            : conversion === 'weight per item' ? '[data-ingredient-nutrient="size"]' : '[data-ingredient-unit]';
+         if (line.name) {
+            updateSummary(line.row, {name: line.name, existing, complete: line.complete,
+               missing: inline || blank ? missing : []});
+            if ((inline || blank) && missing.length && (!existing || line.complete || changedLine(line)))
+               incomplete.push({line, reason: missing.join(', '), selector});
+         }
+         if (!line.name || !measured) {
+            problems.push({line, reason: !line.name ? 'ingredient name' : !unit && !line.unmeasured ? 'unit' : 'amount',
+               selector: !line.name ? '[data-ingredient-name]' : !unit && !line.unmeasured ? '[data-ingredient-unit]'
+                  : line.unmeasured ? '[data-ingredient-unmeasured]' : '[data-ingredient-amount]'});
             continue;
          }
          if (existing && Number(existing.recipe) > 0) {
             linked = true;
             continue;
          }
-         const data = existing || Object.fromEntries(Array.from(line.row.querySelectorAll('[data-ingredient-nutrient]'),
-            field => [field.dataset.ingredientNutrient, field.value]));
-         const inCup = decimal(unit?.in_cup);
-         const multiplier = decimal(unit?.multiplier);
-         const ounces = inCup > 0 ? amount / inCup * decimal(data.ounces_cup)
-            : multiplier === 0 ? amount * decimal(data.size) / (existing ? decimal(data.units) : 1)
-            : amount * multiplier;
-         const servingSize = decimal(data.serving_size);
-         const missing = [];
-         if (!Number.isFinite(ounces) || ounces <= 0)
-            missing.push(inCup > 0 ? 'weight per cup' : 'weight per item');
-         if (!(servingSize > 0)) missing.push('serving size (g)');
          if (missing.length) {
-            problems.push({line, existing, reason: missing.join(' and ')});
+            problems.push({line, existing: !blank && existing, reason: missing.join(', '), selector});
             continue;
          }
-         const grams = ounces * gramsPerOunce;
+         const grams = amount * weightPerUnit * gramsPerOunce;
          weight += grams;
          for (const key of nutrients) {
             const value = decimal(data[key]);
@@ -206,7 +331,7 @@
       const ready = draft.length > 0 && servings > 0 && !linked && !problems.length;
       issues.replaceChildren();
       issues.hidden = !problems.length;
-      for (const {line, existing, reason} of problems) {
+      for (const {line, existing, reason, selector} of problems) {
          const item = document.createElement('li');
          const action = document.createElement(existing ? 'a' : 'button');
          action.textContent = line.name || 'Unnamed ingredient';
@@ -217,10 +342,7 @@
             action.addEventListener('click', () => opened.add(existing.id));
          } else {
             action.type = 'button';
-            action.addEventListener('click', () => {
-               line.row.querySelector('details').open = true;
-               line.row.scrollIntoView({block:'center'});
-            });
+            action.addEventListener('click', () => editIngredient(line, selector));
          }
          item.append(action, ` — missing ${reason}`);
          issues.append(item);
@@ -237,12 +359,14 @@
       useDraft.disabled = !ready || estimatedValues.some(output => output.textContent === '—');
       const status = !draft.length ? 'Add ingredients to see estimates.'
          : !(servings > 0) ? 'Enter a serving count to see estimates.'
-         : problems.length ? 'Tap an ingredient to fix missing details. Library entries open in a new tab. Save there, then return here.'
+         : problems.length ? 'Choose an ingredient to fix missing details. Some library entries open in a new tab.'
          : linked ? 'For linked recipes, use the saved calculation below.'
          : useDraft.disabled ? 'Missing nutrient values. Use 0 only when the label says zero.'
          : 'Based on the current ingredients and servings.';
       if (status !== draftStatus.textContent) draftStatus.textContent = status;
+      if (!warning.hidden) renderSaveWarning(incomplete);
       refreshMatches?.();
+      return incomplete;
    }
 
    function copyEstimates(outputs, key) {
@@ -334,6 +458,12 @@
       const totalLimit = Number(document.getElementById('recipe-photos').dataset.photoTotal);
       let nextImage = 1;
       const unitIds = new Map(estimateData.units.map(unit => [unit.sname.trim().toLowerCase(), String(unit.id)]));
+      let addedForMatching = false;
+      function matchImportedRows() {
+         if (!addedForMatching) return;
+         addedForMatching = false;
+         if (matchAll && !matchAll.disabled) matchAll.click();
+      }
       const review = importPanel.dataset.hasRecipe === '1' ? window.setupRecipeReview({
          savedRows: estimateData.savedRows,
          form, rows, editor, source, start, status, clean, nameKey, decimal, ingredientAmount, importedMeasure,
@@ -345,7 +475,7 @@
          },
          prepareRow, resolveIngredientName,
          setCategory: value => { category.value = value; categorySet = true; },
-         afterApply: () => { refreshEstimates(); refreshInstructionsButton(); },
+         afterApply: () => { refreshEstimates(); refreshInstructionsButton(); matchImportedRows(); },
       }) : null;
 
       function showMarginNotes(lines) {
@@ -767,6 +897,8 @@
 
       function fillImportedRow(row, name, {amount, unitId, measured, comment}) {
          const ingredient = resolveIngredientName(name) || name;
+         const record = ingredientsByName.get(ingredient.toLowerCase());
+         if (!record || blankLibraryNutrition(record)) addedForMatching = true;
          row.querySelector('[data-ingredient-name]').value = ingredient;
          row.querySelector('[data-ingredient-amount]').value = measured ? amount : '';
          row.querySelector('[data-ingredient-unit]').value = measured ? unitId : '';
@@ -849,6 +981,7 @@
          }
          refreshEstimates();
          refreshInstructionsButton();
+         matchImportedRows();
          status.textContent = [
             `${added} ingredient${added === 1 ? '' : 's'} added.`,
             duplicates ? `${duplicates} duplicate${duplicates === 1 ? '' : 's'} skipped.` : '',

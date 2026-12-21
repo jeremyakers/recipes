@@ -10,6 +10,10 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
    const input = (row, field) => row.querySelector(`[data-ingredient-${field}]`);
    const nutrition = row => Object.fromEntries(Array.from(row.querySelectorAll('[data-ingredient-nutrient]'),
       field => [field.dataset.ingredientNutrient, field]));
+   const completion = row => row.querySelector('[data-complete-existing]');
+   const blankExisting = ingredient => ingredient && decimal(ingredient.recipe) === 0 && decimal(ingredient.serving_size) <= 0 &&
+      nutrients.every(field => decimal(ingredient[field]) === 0);
+   const libraryNotice = 'Saving this recipe will fill in this ingredient in the shared library.';
    const snapshot = row => ({
       line: {
          name: input(row, 'name').value.trim(),
@@ -19,6 +23,7 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
       },
       unitId: input(row, 'unit').value,
       unknown: input(row, 'unmeasured').checked,
+      complete: completion(row)?.checked ?? false,
       values: Object.fromEntries(Object.entries(nutrition(row)).map(([field, control]) => [field, control.value])),
    });
    const changed = 'Draft changed. Match again to get an updated suggestion.';
@@ -44,13 +49,16 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
    }
 
    function proposal(item) {
-      if (item.applied) return {label: 'Applied', message: 'Applied to the draft.'};
+      if (item.applied) return {label: 'Applied', message: ['Applied to the draft.',
+         item.appliedToLibrary && completion(item.row)?.checked ? libraryNotice : ''].filter(Boolean).join(' ')};
       if (item.stale) return {label: 'Match again', message: changed};
       const {match, draft} = item;
       const exact = ingredientsByName.get(key(draft.line.name));
       if (match.status === 'recipe' || Number(exact?.recipe) > 0)
-         return {label: 'Recipe reference', message: 'This may refer to a recipe, not a USDA food. No changes suggested.'};
-      if (exact) {
+         return {label: 'Recipe reference · review manually', needsReview: true,
+            message: 'Check which recipe this refers to. No USDA nutrition will be applied.'};
+      const complete = blankExisting(exact);
+      if (exact && !complete) {
          const warning = conversionWarning(item, exact, true);
          return {label: warning ? 'Existing · check measure' : 'Existing', needsReview: Boolean(warning), message: [
             'Already in your ingredient list. No changes suggested.', warning].filter(Boolean).join(' ')};
@@ -58,10 +66,11 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
       if (item.lookupMessage) return {label: 'Needs review', message: item.lookupMessage};
       const replacement = !item.choice && typeof match.existing === 'string' ? match.existing : '';
       const existing = replacement && ingredientsByName.get(key(replacement));
-      if (existing) {
+      if (existing && !blankExisting(existing)) {
          if (Number(existing.recipe) > 0)
-            return {label: 'Recipe reference', message: 'The suggested name refers to a recipe, not a USDA food. No changes suggested.'};
-         if (Object.values(draft.values).some(value => value !== ''))
+            return {label: 'Recipe reference · review manually', needsReview: true,
+               message: `The suggested name “${existing.name}” refers to a recipe. No USDA nutrition will be applied.`};
+         if (draft.complete || Object.values(draft.values).some(value => value !== ''))
             return {label: 'Nutrition kept', message: `Suggested existing ingredient: ${existing.name}. Reusing it would discard entered nutrition, so nothing will change.`};
          if (Array.from(rows.children).some(row => row !== item.row && key(input(row, 'name').value) === key(existing.name)))
             return {label: 'Already on another row', message: `Suggested existing ingredient: ${existing.name}. It is already on another row.`};
@@ -88,22 +97,34 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
                fills[nutrient] = Number(value.toPrecision(5));
          }
       }
+      const measure = {...values};
       for (const field of ['size', 'ounces_cup']) {
          const value = decimal(food[field]);
-         if (values[field] === '' && value > 0) fills[field] = Number(value.toPrecision(5));
+         if (complete && decimal(exact[field]) > 0)
+            measure[field] = exact[field];
+         else if (values[field] === '' && value > 0)
+            measure[field] = fills[field] = Number(value.toPrecision(5));
       }
-      const weight = conversionWarning(item, {...values, ...fills}, false);
+      if (complete) measure.units = exact.units;
+      const weight = conversionWarning(item, measure, complete);
       const servingWarning = serving > 0 && providedServing > 0 ? '' : 'Cannot scale nutrition without a valid serving size.';
       const missing = nutrients.filter(field => values[field] === '' && !(field in fills));
-      const amounts = Object.entries(fills).map(([field, value]) => `${labels[field]}: ${displayNumber.format(value)}`);
+      const amounts = Object.entries(fills).map(([field, value]) =>
+         `${labels[field]}: ${displayNumber.format(value)}${food.assumed_zero === field ? ' (assumed)' : ''}`);
+      const checkbox = complete ? completion(item.row) : null;
+      const canComplete = checkbox && !checkbox.disabled && serving > 0 &&
+         nutrients.some(field => values[field].trim() !== '' || field in fills);
+      const canFill = amounts.length && (!complete || canComplete);
       const issue = weight || servingWarning || (missing.length ? 'Missing nutrition' : '');
       return {
          label: issue ? `Needs review · ${issue}` : undefined,
          needsReview: Boolean(issue) || Boolean(item.choice) || match.status !== 'matched',
          candidate: food.description,
-         fills: amounts.length ? fills : null,
+         complete,
+         fills: canFill ? fills : null,
          message: [
-            amounts.length ? `Fill empty fields: ${amounts.join('; ')}.` : 'No empty fields can be filled.',
+            canFill ? `Fill empty fields: ${amounts.join('; ')}.` : 'No empty fields can be filled.',
+            complete ? (canComplete ? libraryNotice : 'Review the serving size and nutrition in the ingredient row before updating the library.') : '',
             weight, servingWarning,
             missing.length ? `Still missing: ${missing.map(field => labels[field]).join(', ')}. Enter them manually if known; blanks save as zero.` : '',
          ].filter(Boolean).join(' '),
@@ -137,11 +158,17 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
       const plan = proposal(item);
       if ((!plan.name && !plan.fills) || (confidentOnly && !plan.confident)) return false;
       item.applied = true;
+      item.appliedToLibrary = plan.complete;
       if (plan.name) {
          const name = input(item.row, 'name');
          name.value = plan.name;
          name.dispatchEvent(new Event('input', {bubbles: true}));
       } else {
+         if (plan.complete) {
+            const checkbox = completion(item.row);
+            checkbox.checked = true;
+            checkbox.dispatchEvent(new Event('change', {bubbles: true}));
+         }
          const fields = nutrition(item.row);
          for (const [field, value] of Object.entries(plan.fills)) fields[field].value = value;
          fields[Object.keys(plan.fills)[0]].dispatchEvent(new Event('input', {bubbles: true}));
@@ -192,7 +219,8 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
       }
       let choice;
       const choices = Array.isArray(match.choices) ? match.choices : [];
-      if (choices.length && match.status !== 'recipe' && !ingredientsByName.has(key(draft.line.name))) {
+      const exact = ingredientsByName.get(key(draft.line.name));
+      if (choices.length && match.status !== 'recipe' && (!exact || blankExisting(exact))) {
          choice = document.createElement('select');
          const optionLabel = candidate => [candidate.coverage || 'Details not checked', candidate.description, candidate.brandOwner || candidate.dataType,
             `FDC ${candidate.fdcId}`].filter(Boolean).join(' — ');
@@ -262,7 +290,10 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
          });
          refresh();
          review.hidden = false;
-         status.textContent = 'Matches ready to review.';
+         const hasBlankMatch = items.some(item => item.match.status !== 'recipe' &&
+            blankExisting(ingredientsByName.get(key(item.draft.line.name))));
+         status.textContent = 'Matches ready to review.' +
+            (hasBlankMatch ? ' Applying nutrition to blank library ingredients updates the shared library when you save.' : '');
          if (document.activeElement === document.body || document.activeElement === start) heading.focus();
       } catch (error) {
          items = [];
@@ -277,6 +308,8 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
       let count = 0;
       for (const item of items) if (apply(item, true)) count++;
       status.textContent = `${count} confident ${count === 1 ? 'match' : 'matches'} applied. Review the draft before saving.`;
+      if (items.some(item => item.appliedToLibrary))
+         status.textContent += ' Shared library updates are pending.';
       heading.focus();
    });
    form.addEventListener('input', refresh);

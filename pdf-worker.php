@@ -31,7 +31,7 @@ function pdf_ingredients(PDO $db, array $draft, array $names): array
    $saved = $db->query('SELECT id,name,category,servings FROM recipes')->fetchAll();
    if (recipe_title_matches($draft['name'], $saved)) return $draft;
    $recipes = array_column($saved, 'name');
-   $matches = match_recipe_ingredients($draft + ['usdaOnly' => false], $names, $recipes, 'usda_catalog',
+   $matches = match_recipe_ingredients($draft + ['usdaOnly' => false], $names, $recipes, 'usda_catalog_with_coverage',
       static fn($request) => ingredient_match_qwen(recipe_import_endpoint(), $request));
    $used = [];
    foreach ($matches as $i => $match) {

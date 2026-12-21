@@ -65,12 +65,22 @@
 
 .ingredient-extra-fields .field { flex: 1 1 200px; }
 
-.ingredient-unmeasured {
+.ingredient-unmeasured,
+.ingredient-complete-existing {
    display: flex;
    align-items: center;
    gap: 6px;
    min-height: 40px;
 }
+
+.ingredient-complete-existing { min-height: 44px; }
+.ingredient-complete-existing input { flex-shrink: 0; }
+
+.ingredient-save-warning { scroll-margin-top: 12px; }
+.ingredient-save-warning ul { padding-inline-start: 24px; }
+.ingredient-save-warning li { overflow-wrap: anywhere; }
+.ingredient-save-warning li + li { margin-top: 8px; }
+.ingredient-save-warning li button { text-align: start; }
 
 #ingredient-match-status:empty { margin: 0; }
 #ingredient-match-review { margin-top: 8px; }

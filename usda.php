@@ -43,7 +43,7 @@ function usda_coverage(array $raw): string
    $weight = $grams > 0 ? round($grams, 2) . ' g/cup' : 'No cup weight';
    $available = 0;
    foreach (['calories', 'carbs', 'fat', 'protein', 'fiber'] as $key)
-      if ($details[$key] !== null) ++$available;
+      if ($details[$key] !== null && ($details['assumed_zero'] ?? '') !== $key) ++$available;
    $nutrition = $available === 5 ? 'Full nutrition' : "$available/5 nutrients";
    if (!$details['serving_size']) $nutrition = 'No usable nutrition';
    return "$weight · $nutrition";
@@ -183,6 +183,13 @@ function usda_food_details(array $food): ?array
    }
    unset($value);
 
+   // Keep coverage based on what USDA actually reported, even when the
+   // draft can use an estimated zero for a single missing gram value.
+   $missing = array_keys($nutrients, null, true);
+   if (count($missing) === 1 && $missing[0] !== 'calories') {
+      $nutrients['assumed_zero'] = $missing[0];
+      $nutrients[$missing[0]] = 0.0;
+   }
    return ['description' => $food['description'], 'serving_size' => $serving] + $nutrients + [
       'ounces_cup' => $gramsPerCup !== null ? $gramsPerCup / 28.349523125 : null,
    ];

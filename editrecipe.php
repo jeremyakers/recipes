@@ -235,24 +235,34 @@ $unitData = dbquery('SELECT id, sname, multiplier, in_cup FROM units ORDER BY id
 $units = array_column($unitData, 'sname', 'id');
 $ingredientData = dbquery('SELECT id, name, "size", units, recipe, serving_size, calories, carbs, fat, protein, fiber, ounces_cup FROM ingredients ORDER BY name, id', $dbh)->fetchAll();
 $ingredientNames = array_column($ingredientData, 'name');
-$ingredientNamesFolded = array_map('strtolower', $ingredientNames);
+$ingredientsByName = [];
+foreach ($ingredientData as $ingredient)
+   $ingredientsByName[strtolower($ingredient['name'])] ??= $ingredient;
 $scrollToIngredients = ($_POST['scrollto'] ?? $_GET['scrollto'] ?? '') === 'ingredient';
 $usdaAvailable = usda_available();
 $importAvailable = (bool) recipe_import_endpoint();
 $matchingAvailable = $importAvailable && usda_catalog_available();
 $reviewImport = $recipeid && ($_GET['review'] ?? '') === '1';
 
-function editor_ingredient_row($index, $row, $units, $nutritionFields, $ingredientNamesFolded, $usdaAvailable)
+function editor_ingredient_row($index, $row, $units, $nutritionFields, $ingredientsByName, $usdaAvailable)
 {
    $row = is_array($row) ? $row : [];
    $prefix = "lines[$index]";
    $value = static fn($key) => is_scalar($row[$key] ?? null) ? (string) $row[$key] : '';
    $nutrition = is_array($row['nutrition'] ?? null) ? $row['nutrition'] : [];
    $name = trim($value('name'));
-   $new = $name !== '' && !in_array(strtolower($name), $ingredientNamesFolded, true);
+   $existing = $ingredientsByName[strtolower($name)] ?? null;
+   $new = $name !== '' && !$existing;
+   $blank = $existing && (int) $existing['recipe'] === 0
+      && is_numeric($existing['serving_size']) && (float) $existing['serving_size'] <= 0;
+   foreach (['calories', 'carbs', 'fat', 'protein', 'fiber'] as $field)
+      $blank = $blank && is_numeric($existing[$field]) && (float) $existing[$field] === 0.0;
+   $complete = $blank && $value('complete_existing') === (string) $existing['id'];
+   $showNutrition = $new || $complete;
    $unit = $value('unit');
    $summary = array_filter([
       $name === '' ? '' : ($new ? 'New' : 'Existing'),
+      $complete ? 'library update pending' : ($blank ? 'nutrition missing' : ''),
       $new && array_filter($nutrition, static fn($field) => is_scalar($field) && (string) $field !== '') ? 'nutrition entered' : '',
       $value('unmeasured') === '1' ? 'amount unknown' : '',
       trim($value('comment')) !== '' ? 'note added' : '',
@@ -278,7 +288,7 @@ function editor_ingredient_row($index, $row, $units, $nutritionFields, $ingredie
             </select>
          </label>
        </div>
-       <details class="ingredient-details">
+       <details class="ingredient-details"<?= $complete ? ' open' : '' ?>>
           <summary>Details <span class="muted" data-ingredient-summary><?= h($summary ? '— ' . implode(' · ', $summary) : '') ?></span></summary>
           <div class="ingredient-extra-fields">
              <label class="field">Note (optional)
@@ -291,14 +301,21 @@ function editor_ingredient_row($index, $row, $units, $nutritionFields, $ingredie
              <button type="button" class="button" data-remove-ingredient hidden>Remove</button>
           </div>
           <p class="new-ingredient-note" data-new-ingredient><?= $name === '' ? '' : ($new ? 'New ingredient — saving this recipe will add it to your ingredient library.' : 'Existing ingredient — already in your ingredient library.') ?></p>
-          <fieldset class="ingredient-nutrition" data-new-nutrition<?= $new ? '' : ' hidden disabled' ?>>
-              <legend>Nutrition per serving for this new ingredient (optional)</legend>
-              <p class="muted">Use the nutrition label per serving. Blank nutrients are saved as zero. For volume or count, include the weight per cup or item.</p>
+          <div data-complete-existing-option<?= $blank ? '' : ' hidden' ?>>
+             <label class="ingredient-complete-existing">
+                <input type="checkbox" name="<?= $prefix ?>[complete_existing]" value="<?= $blank ? h($existing['id']) : '' ?>" data-complete-existing aria-describedby="complete-existing-help-<?= $index ?>"<?= $blank ? '' : ' disabled' ?><?= $complete ? ' checked' : '' ?>>
+                Add nutrition to the existing library entry
+             </label>
+             <p class="muted" id="complete-existing-help-<?= $index ?>">This updates the shared ingredient when you save, including for other recipes that use it. Enter a positive serving size and at least one nutrient, or clear the checkbox to leave the library entry unchanged.</p>
+          </div>
+          <fieldset class="ingredient-nutrition" data-new-nutrition<?= $showNutrition ? '' : ' hidden disabled' ?>>
+              <legend>Nutrition per serving</legend>
+              <p class="muted">Use the nutrition label per serving. Enter 0 for a nutrient the label lists as zero. Any nutrients left blank are saved as zero. For volume or count, include the weight per cup or item if it is missing.</p>
               <?php if ($usdaAvailable) { ?><div class="usda-lookup" data-usda></div><?php } ?>
               <div class="grid">
                  <?php foreach ($nutritionFields as $field => $label) { ?>
-                    <label class="field"><?= h($label) ?>
-                       <input name="<?= $prefix ?>[nutrition][<?= h($field) ?>]" value="<?= h(is_scalar($nutrition[$field] ?? null) ? $nutrition[$field] : '') ?>" inputmode="decimal" data-ingredient-nutrient="<?= h($field) ?>">
+                    <label class="field"><?php if ($field === 'size') { ?><span data-item-weight-label><?= h($label) ?></span><?php } else { echo h($label); } ?>
+                       <input name="<?= $prefix ?>[nutrition][<?= h($field) ?>]" value="<?= h($showNutrition && is_scalar($nutrition[$field] ?? null) ? $nutrition[$field] : '') ?>" inputmode="decimal" data-ingredient-nutrient="<?= h($field) ?>">
                     </label>
                  <?php } ?>
               </div>
@@ -463,7 +480,7 @@ ui_start($title, 'recipes', 'recipe-editor.css');
              <p id="ingredient-match-status" role="status"></p>
              <section id="ingredient-match-review" aria-labelledby="ingredient-match-heading" hidden>
                 <h3 id="ingredient-match-heading" tabindex="-1">Ingredient matches</h3>
-                <p>Open a match to review details or apply it on its own. This updates your draft only.</p>
+                <p>Apply matches individually or together. For blank library entries, applying selects a shared update. <strong>Save recipe</strong> updates those ingredients for every recipe that uses them. Uncheck the update in Details to opt out.</p>
                 <button type="button" class="button" id="ingredient-match-apply-all">Apply all confident matches</button>
                 <ol id="ingredient-match-results"></ol>
              </section>
@@ -475,11 +492,11 @@ ui_start($title, 'recipes', 'recipe-editor.css');
          </datalist>
          <div id="ingredient-rows">
             <?php foreach (array_values($draftRows ?: [[]]) as $index => $row) {
-                editor_ingredient_row($index, $row, $units, $ingredientNutrition, $ingredientNamesFolded, $usdaAvailable);
+                 editor_ingredient_row($index, $row, $units, $ingredientNutrition, $ingredientsByName, $usdaAvailable);
             } ?>
          </div>
          <template id="ingredient-row-template">
-             <?php editor_ingredient_row('__index__', [], $units, $ingredientNutrition, $ingredientNamesFolded, $usdaAvailable); ?>
+              <?php editor_ingredient_row('__index__', [], $units, $ingredientNutrition, $ingredientsByName, $usdaAvailable); ?>
          </template>
          <p id="ingredient-empty" class="muted" hidden>No ingredients in this draft.</p>
           <button type="button" class="button" id="add-ingredient" hidden>Add ingredient</button>
@@ -527,9 +544,18 @@ ui_start($title, 'recipes', 'recipe-editor.css');
          <div id="instructions-editor" role="textbox" aria-label="Instructions" aria-multiline="true" contenteditable="true" hidden><?= recipe_instructions($recipe['instructions'] ?? '') ?></div>
       </section>
 
-      <?php render_recipe_photos($recipeid); ?>
+       <?php render_recipe_photos($recipeid); ?>
 
-      <?php if (!$incompletePost) { ?><input type="hidden" name="lines_complete" value="1"><?php } ?>
+       <section class="error ingredient-save-warning" id="ingredient-save-warning" aria-labelledby="ingredient-save-warning-heading" hidden>
+          <h2 id="ingredient-save-warning-heading" tabindex="-1" aria-describedby="ingredient-save-warning-help">Some ingredients need more information</h2>
+          <p id="ingredient-save-warning-help">Choose an ingredient below to edit it. If you save without these details, new ingredients will still be added to the library and nutrition estimates may be incomplete.</p>
+          <ul id="ingredient-save-issues"></ul>
+          <div class="actions">
+             <?php if ($matchingAvailable) { ?><button type="button" id="ingredient-save-match">Match all ingredients</button><?php } ?>
+             <button type="button" id="ingredient-save-anyway"<?= $incompletePost ? ' disabled' : '' ?>>Save anyway</button>
+          </div>
+       </section>
+       <?php if (!$incompletePost) { ?><input type="hidden" name="lines_complete" value="1"><?php } ?>
       <div class="actions save-recipe">
          <button type="submit" class="button primary"<?= $incompletePost ? ' disabled' : '' ?>>Save recipe</button>
          <a href="#ingredients">Ingredients</a>

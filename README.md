@@ -138,6 +138,25 @@ incomplete. An ordinary measured ingredient still requires a positive amount.
 
 ## USDA FoodData Central
 
+The dropdown and local model share the same ranking. A measured cup weight
+can outweigh one missing nutrient. If USDA lists calories and three of the
+four gram values, the fourth starts at an editable **0 (assumed)**. The list
+still says 4/5. A missing calorie count or serving weight is not inferred.
+New and incomplete ingredients trigger matching when applied from an import.
+
+The recipe editor warns before adding an ingredient without the data needed
+to estimate nutrition. Match the ingredients, enter label values in Details,
+or choose **Save anyway** to finish later. **Needs review** includes recipes
+with blank ingredient records even if the book already lists recipe calories.
+
+**Match all ingredients** can also suggest USDA data for an existing, empty
+library entry. Check the source and portion first. Applying a match stages
+the change; **Save recipe** writes it to the shared ingredient library, which
+affects every recipe using that ingredient. Saving a recipe without opting
+in does not replace existing library data. Entries with a serving weight or
+any nonzero nutrient are protected from this bulk update. Use the individual
+ingredient editor to correct those entries.
+
 **Match all ingredients** compares recipe ingredients against existing entries
 and the local USDA catalog. The local model chooses candidates; the nutrition
 values come from the selected records, not the model. Check the suggestions
