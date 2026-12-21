@@ -87,7 +87,7 @@ function repair_plan(array $ingredient, array $foods, array $line): array
       }
 
       if ($cup && ($ounces = usda_positive_number($details['ounces_cup'])) !== null
-          && (preparation_weight($food, $form) !== null ||
+          && (!empty($details['cup_estimate']) || preparation_weight($food, $form) !== null ||
               ($ounces = repair_cup_weight($food, $ounces, $line['name'])) !== null))
          $changes['ounces_cup'] = $ounces;
       if ($count && ($ounces = ingredient_match_count_size($food, $line)) !== null) {
@@ -97,8 +97,14 @@ function repair_plan(array $ingredient, array $foods, array $line): array
       }
       if ($blank && $count && !isset($changes['size'])) $score += 2;
       if ($blank && $cup && !isset($changes['ounces_cup'])) $score += 1;
-      if ($changes)
-         $candidates[] = ['fdcId' => $id, 'changes' => $changes, 'score' => $score];
+      if ($changes) {
+         $candidate = ['fdcId' => $id, 'changes' => $changes, 'score' => $score];
+         if (isset($changes['ounces_cup']) && !empty($details['cup_estimate'])) {
+            $candidate['cup_estimate'] = $details['cup_estimate'];
+            $candidate['score'] += 0.5;
+         }
+         $candidates[] = $candidate;
+      }
    }
    usort($candidates, static fn($a, $b) => $a['score'] <=> $b['score']);
    return $candidates;

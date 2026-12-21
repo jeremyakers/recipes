@@ -343,8 +343,9 @@ function db_fetch_array($result)
 	 . "WHERE recipe_ingredients.recipe = $recipeid AND recipes.id = recipe_ingredients.recipe AND ingredients.id = recipe_ingredients.ingredient AND units.id = recipe_ingredients.unit "
 	 . "ORDER BY ingredients.recipe, pos"; */
       $profiles = null;
-      $query = "SELECT v.*, u.in_cup FROM v_recipe_ingredients v JOIN recipe_ingredients ri
+      $query = "SELECT v.*, u.in_cup, i.cup_estimate, i.ounces_cup AS cup_weight FROM v_recipe_ingredients v JOIN recipe_ingredients ri
                 ON ri.recipe = v.recipe AND ri.ingredient = v.ingredient
+                JOIN ingredients i ON i.id = ri.ingredient
                 JOIN units u ON u.id = ri.unit
                 WHERE v.recipe = ? ORDER BY ri.pos, ri.ingredient";
       $result = dbquery($query, $dbh, [$recipeid]);
@@ -474,6 +475,9 @@ function db_fetch_array($result)
 	       $statistic = '—';
 	    if ($can_edit)
 	       $iname = "<A HREF=\"editingredient.php?returnrecipe=$recipeid&amp;ingredientid=$ingredient\">$iname</A>";
+            if ($row['in_cup'] > 0 && $row['cup_estimate'] && $row['cup_weight'] > 0)
+               $iname .= ' <span class="muted">(estimated ' . round($row['cup_weight'] * 28.349523125, 2)
+                  . ' g/cup from ' . h($row['cup_estimate']) . ')</span>';
 	    echo "<TR><TD>$amount $sname $iname$edittext<TD>$statistic$commenttext\n";
 	    $count++;
 	 }

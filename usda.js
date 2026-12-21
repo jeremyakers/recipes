@@ -7,6 +7,26 @@
    const status = (widget, message) => { widget.querySelector('[data-usda-status]').textContent = message; };
    const hasVolume = food => food.ounces_cup > 0;
    const manualVolume = 'USDA did not provide a weight per cup. Enter it manually if needed.';
+   const cupEstimateNote = food => {
+      const source = typeof food.cup_estimate === 'string' ? food.cup_estimate.trim() : '';
+      return source && hasVolume(food)
+         ? `Estimated ${Number((food.ounces_cup * 28.349523125).toFixed(2))} g/cup from ${source}` : '';
+   };
+
+   function setCupEstimate(editor, food) {
+      const input = editor.querySelector('[data-cup-estimate]');
+      const note = editor.querySelector('[data-cup-estimate-note]');
+      const text = food ? cupEstimateNote(food) : '';
+      const value = text ? food.cup_estimate.trim() : '';
+      if (input && input.value !== value) {
+         input.value = value;
+         input.dispatchEvent(new Event('input', {bubbles: true}));
+      }
+      if (note) {
+         note.textContent = text;
+         note.hidden = !text;
+      }
+   }
 
    function mount(root) {
       root.querySelectorAll('[data-usda]').forEach(widget => {
@@ -138,7 +158,7 @@
          `${label}: ${food[key] == null ? 'not available' : Number(food[key].toPrecision(5))}${food.assumed_zero === key ? ' (assumed)' : ''}`);
       const volume = hasVolume(food) ? `Weight per cup: ${Number(food.ounces_cup.toFixed(3))} oz.` : manualVolume;
       preview.querySelector('[data-usda-details]').textContent =
-         `${food.description} — per serving: ${values.join('; ')}. ${volume}`;
+         `${food.description} — per serving: ${values.join('; ')}. ${volume} ${cupEstimateNote(food)}`.trim();
       state.food = food;
       preview.hidden = false;
    }
@@ -148,15 +168,20 @@
          select => Number(select.selectedOptions[0]?.dataset.factor));
       const factor = factors.reduce((product, next) => product * next, 1);
       const volume = hasVolume(food) && factor > 0 ? food.ounces_cup / factor : null;
+      const weight = editor.querySelector('[data-ingredient-nutrient="ounces_cup"]');
+      const keepWeight = weight.disabled || (food.cup_estimate && Number(weight.value) > 0
+         && !editor.querySelector('[data-cup-estimate]')?.value);
       const changed = [];
       for (const key of [...Object.keys(nutrients), 'ounces_cup']) {
+         if (key === 'ounces_cup' && keepWeight) continue;
          const field = editor.querySelector(`[data-ingredient-nutrient="${key}"]`);
          const value = key === 'ounces_cup' ? volume : food[key];
          field.value = value == null ? '' : Number(value.toPrecision(5));
          changed.push(field);
       }
       changed.forEach(field => field.dispatchEvent(new Event('input', {bubbles: true})));
-      const volumeNote = !hasVolume(food) ? `Conversion cleared. ${manualVolume}`
+      if (!keepWeight) setCupEstimate(editor, volume !== null ? food : null);
+      const volumeNote = keepWeight ? 'Kept your existing weight.' : !hasVolume(food) ? `Conversion cleared. ${manualVolume}`
          : volume === null ? 'Conversion cleared. Enter it manually for the selected units.' : '';
       status(widget, ['Nutrition copied to the draft. Review it before saving.', volumeNote].filter(Boolean).join(' '));
    }
@@ -176,10 +201,14 @@
 
    document.addEventListener('change', event => {
       if (event.target.matches('[data-usda-choice]')) choose(event.target.closest('[data-usda]'), event.target.value);
+      if (event.target.matches('[data-usda-unit]')) setCupEstimate(event.target.closest('[data-usda-editor]'), null);
    });
    document.addEventListener('input', event => {
+      const editor = event.target.closest('[data-usda-editor]');
+      if (editor && event.target.matches('[data-ingredient-nutrient="ounces_cup"]')) setCupEstimate(editor, null);
       if (!event.target.matches('[data-usda-name]')) return;
-      const widget = event.target.closest('[data-usda-editor]').querySelector('[data-usda]');
+      const widget = editor.querySelector('[data-usda]');
       if (widget) clear(widget);
+      if (!editor.matches('[data-ingredient-row]')) setCupEstimate(editor, null);
    });
 }());

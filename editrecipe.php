@@ -265,10 +265,17 @@ function editor_ingredient_row($index, $row, $units, $nutritionFields, $ingredie
    $complete = $blank && $value('complete_existing') === (string) $existing['id'];
    $showNutrition = $new || $complete;
    $unit = $value('unit');
+   $cupEstimate = $showNutrition ? ($nutrition['cup_estimate'] ?? '') : ($existing['cup_estimate'] ?? '');
+   $cupEstimate = is_scalar($cupEstimate) ? trim((string) $cupEstimate) : '';
+   $cupOunces = $complete && (float) ($existing['ounces_cup'] ?? 0) > 0 ? $existing['ounces_cup']
+      : ($showNutrition ? ($nutrition['ounces_cup'] ?? '') : ($existing['ounces_cup'] ?? ''));
+   $cupEstimateNote = $cupEstimate !== '' && is_numeric($cupOunces) && (float) $cupOunces > 0
+      ? 'Estimated ' . round((float) $cupOunces * 28.349523125, 2) . ' g/cup from ' . $cupEstimate : '';
    $summary = array_filter([
       $name === '' ? '' : ($new ? 'New' : 'Existing'),
       $complete ? 'library update pending' : ($blank ? 'nutrition missing' : ''),
       $new && array_filter($nutrition, static fn($field) => is_scalar($field) && (string) $field !== '') ? 'nutrition entered' : '',
+      $cupEstimateNote,
       $value('unmeasured') === '1' ? 'amount unknown' : '',
       trim($value('comment')) !== '' ? 'note added' : '',
    ]);
@@ -322,6 +329,7 @@ function editor_ingredient_row($index, $row, $units, $nutritionFields, $ingredie
               <legend>Nutrition per serving</legend>
               <p class="muted">Use the nutrition label per serving. Enter 0 for a nutrient the label lists as zero. Any nutrients left blank are saved as zero. For volume or count, include the weight per cup or item if it is missing.</p>
               <?php if ($usdaAvailable) { ?><div class="usda-lookup" data-usda></div><?php } ?>
+              <input type="hidden" name="<?= $prefix ?>[nutrition][cup_estimate]" value="<?= h($cupEstimate) ?>" data-cup-estimate>
               <div class="grid">
                  <?php foreach ($nutritionFields as $field => $label) { ?>
                     <label class="field"><?php if ($field === 'size') { ?><span data-item-weight-label><?= h($label) ?></span><?php } else { echo h($label); } ?>

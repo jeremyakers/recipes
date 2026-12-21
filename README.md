@@ -146,6 +146,12 @@ incomplete. An ordinary measured ingredient still requires a positive amount.
 
 ## USDA FoodData Central
 
+Apply `migrations/cup-estimate.sql` before deploying this version. When USDA
+has no exact portion for a cut, the importer can use a similar cut of the
+same food. For example, minced scallions use the chopped weight of 100 g/cup.
+The estimate and its source appear with the ingredient. Enter your own
+weight to replace the estimate.
+
 When a recipe specifies a preparation that affects measurement, imports
 distinguish entries such as **White mushrooms, whole** and **White mushrooms,
 sliced**. The model reads the preparation at measurement time, not just the

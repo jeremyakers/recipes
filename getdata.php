@@ -93,6 +93,9 @@ ui_start('USDA FoodData Central Lookup', 'ingredients');
    <p><?= h($response['error']) ?></p>
 <?php elseif (isset($response['food'])): ?>
    <h2><?= h($response['food']['description']) ?></h2>
+   <?php if (!empty($response['food']['cup_estimate'])): ?>
+      <p>Estimated <?= round($response['food']['ounces_cup'] * 28.349523125, 2) ?> g/cup from <?= h($response['food']['cup_estimate']) ?>.</p>
+   <?php endif ?>
    <dl>
       <?php foreach (['serving_size' => 'Serving size (g)', 'calories' => 'Calories (kcal)', 'carbs' => 'Carbs (g)',
          'fat' => 'Fat (g)', 'protein' => 'Protein (g)', 'fiber' => 'Fiber (g)', 'ounces_cup' => 'Weight per cup (oz)'] as $field => $label): ?>

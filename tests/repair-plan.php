@@ -96,4 +96,13 @@ foreach (['whole'=>96, 'sliced'=>70] as $form => $grams) {
    $plans = repair_plan(['name'=>$name] + $saved, [22=>$mushroom], ['name'=>$name] + $cup);
    expect_repair(['ounces_cup'=>$grams / 28.349523125], $plans[0]['changes'], "repair only the $form conversion");
 }
+$scallions = ['description'=>'Onions, spring or scallions, raw'] + repair_food(23, $profile, [
+   ['amount'=>1, 'modifier'=>'cup, chopped', 'gramWeight'=>100],
+]);
+$minced = ['name'=>'Scallions, minced'] + $cup;
+$plan = repair_plan(['name'=>$minced['name']] + $saved, [23=>$scallions], $minced);
+expect_repair(['ounces_cup'=>100 / 28.349523125], $plan[0]['changes'], 'only fill missing conversion');
+expect_repair('chopped', $plan[0]['cup_estimate'], 'identify estimated cut in repair');
+expect_repair([], repair_plan(['name'=>$minced['name']] + $withCup, [23=>$scallions], $minced),
+   'never substitute an estimate for a saved weight');
 echo "repair plan tests passed\n";

@@ -50,6 +50,12 @@ foreach (['description' => 'Rolled oats', 'serving_size' => 40.0, 'calories' => 
    'fat' => 2.0, 'protein' => 5.0, 'fiber' => 0.0, 'ounces_cup' => 2.821916955966] as $field => $expected) {
    expect_usda($expected, $details[$field], "branded oats $field");
 }
+$estimated = $grain;
+$estimated['prepared_ounces'] = 100 / 28.349523125;
+$estimated['cup_estimate'] = 'chopped';
+expect_usda('chopped', usda_food_details($estimated)['cup_estimate'], 'details expose only the estimate source cut');
+expect_usda('Estimated 100 g/cup from chopped · Full nutrition', usda_coverage($estimated), 'estimated coverage');
+expect_usda(false, isset($details['cup_estimate']), 'exact details have no estimate flag');
 
 $egg = [
    'description' => 'Whole egg',

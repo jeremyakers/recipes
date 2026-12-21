@@ -42,7 +42,7 @@ function linked_profiles(PDO $db): array
 function estimate_ingredients(PDO $db): array
 {
    $profiles = linked_profiles($db);
-   $rows = $db->query('SELECT id, name, "size", units, recipe, serving_size, calories, carbs, fat, protein, fiber, ounces_cup FROM ingredients ORDER BY name, id')->fetchAll();
+   $rows = $db->query('SELECT id, name, "size", units, recipe, serving_size, calories, carbs, fat, protein, fiber, ounces_cup, cup_estimate FROM ingredients ORDER BY name, id')->fetchAll();
    foreach ($rows as &$row)
       $row['linked'] = $profiles[$row['recipe']] ?? null;
    return $rows;

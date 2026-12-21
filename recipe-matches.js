@@ -24,6 +24,7 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
       unitId: input(row, 'unit').value,
       unknown: input(row, 'unmeasured').checked,
       complete: completion(row)?.checked ?? false,
+      cupEstimate: row.querySelector('[data-cup-estimate]')?.value ?? '',
       values: Object.fromEntries(Object.entries(nutrition(row)).map(([field, control]) => [field, control.value])),
    });
    const changed = 'Draft changed. Match again to get an updated suggestion.';
@@ -31,6 +32,11 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
    const labels = {
       serving_size: 'Serving size (g)', calories: 'Calories', carbs: 'Carbs (g)', fat: 'Fat (g)',
       protein: 'Protein (g)', fiber: 'Fiber (g)', ounces_cup: 'Weight per cup (oz)', size: 'Weight per item (oz)',
+   };
+   const cupEstimateNote = food => {
+      const source = typeof food.cup_estimate === 'string' ? food.cup_estimate.trim() : '';
+      return source && decimal(food.ounces_cup) > 0
+         ? `Estimated ${Number((decimal(food.ounces_cup) * 28.349523125).toFixed(2))} g/cup from ${source}` : '';
    };
    let items = [];
    let requestContext;
@@ -106,6 +112,7 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
             measure[field] = fills[field] = Number(value.toPrecision(5));
       }
       if (complete) measure.units = exact.units;
+      const estimate = fills.ounces_cup > 0 ? cupEstimateNote(food) : '';
       const weight = conversionWarning(item, measure, complete);
       const servingWarning = serving > 0 && providedServing > 0 ? '' : 'Cannot scale nutrition without a valid serving size.';
       const missing = nutrients.filter(field => values[field] === '' && !(field in fills));
@@ -122,6 +129,8 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
          candidate: food.description,
          complete,
          fills: canFill ? fills : null,
+         cupEstimate: estimate && fills.ounces_cup > 0 ? food.cup_estimate.trim() : '',
+         estimateNote: estimate,
          message: [
             canFill ? `Fill empty fields: ${amounts.join('; ')}.` : 'No empty fields can be filled.',
             complete ? (canComplete ? libraryNotice : 'Review the serving size and nutrition in the ingredient row before updating the library.') : '',
@@ -144,7 +153,8 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
          const {summary, badge, apply, choice, reason} = item.controls;
          if (reason) reason.hidden = Boolean(item.choice);
          const plan = proposal(item);
-         const headline = [plan.label || (plan.confident ? 'Confident match' : 'Needs review'), plan.candidate].filter(Boolean).join(' · ');
+         const headline = [plan.label || (plan.confident ? 'Confident match' : 'Needs review'),
+            plan.candidate, plan.estimateNote].filter(Boolean).join(' · ');
          if (badge.textContent !== headline) badge.textContent = headline;
          if (summary.textContent !== plan.message) summary.textContent = plan.message;
          apply.hidden = !plan.name && !plan.fills;
@@ -172,6 +182,11 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
          const fields = nutrition(item.row);
          for (const [field, value] of Object.entries(plan.fills)) fields[field].value = value;
          fields[Object.keys(plan.fills)[0]].dispatchEvent(new Event('input', {bubbles: true}));
+         const estimate = item.row.querySelector('[data-cup-estimate]');
+         if (estimate && plan.fills.ounces_cup > 0) {
+            estimate.value = plan.cupEstimate || '';
+            estimate.dispatchEvent(new Event('input', {bubbles: true}));
+         }
       }
       return true;
    }

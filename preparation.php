@@ -49,8 +49,9 @@ function preparation_split(string $name): array
 }
 
 // Select only USDA volume portions explicitly labeled with the requested form.
-function preparation_weight(array $rawFood, string $prep): ?float
+function preparation_weight(array $rawFood, string $prep, ?bool &$conflicting = null): ?float
 {
+   $conflicting = false;
    $prep = preparation_form($prep);
    if ($prep === '' || !is_array($rawFood['foodPortions'] ?? null))
       return null;
@@ -91,8 +92,33 @@ function preparation_weight(array $rawFood, string $prep): ?float
 
    // Prefer a cup over a smaller measure, but do not pick between conflicting weights.
    foreach ([1, 16, 48] as $multiplier) {
-      if ($values = $weights[$multiplier] ?? [])
-         return max($values) - min($values) < 0.01 ? $values[0] / 28.349523125 : null;
+      if ($values = $weights[$multiplier] ?? []) {
+         $conflicting = max($values) - min($values) >= 0.01;
+         return !$conflicting ? $values[0] / 28.349523125 : null;
+      }
+   }
+   return null;
+}
+
+// Approximate a missing fresh cut only from a closely related cut. The ordered
+// sources prefer the closest texture; exact portions are handled separately.
+function preparation_cut_estimate(array $rawFood, string $prep): ?array
+{
+   $related = match (preparation_form($prep)) {
+      'minced' => ['finely chopped', 'chopped'],
+      'finely chopped', 'coarsely chopped' => ['chopped'],
+      'diced' => ['chopped'],
+      'chopped' => ['diced'],
+      'thinly sliced' => ['sliced'],
+      default => [],
+   };
+   if (!$related || preg_match('/\b(?:cooked|boiled|steamed|baked|roasted)\b/i', $rawFood['description'] ?? ''))
+      return null;
+   foreach ($related as $source) {
+      $weight = preparation_weight($rawFood, $source, $conflicting);
+      if ($conflicting) return null;
+      if ($weight !== null)
+         return [$weight, $source];
    }
    return null;
 }

@@ -20,3 +20,17 @@ $lines = recipe_line_rows([$unknown + $fill, ['name' => 'Salt', 'amount' => '1',
 if ($lines[1]['complete_existing'] !== '42' || $lines[2]['complete_existing'] !== '42'
     || $lines[3]['complete_existing'] !== null)
    throw new RuntimeException('Only opted-in rows may update a library entry.');
+
+$nutrition = recipe_line_nutrition(['serving_size' => '10', 'calories' => '12',
+   'ounces_cup'=>'4', 'cup_estimate' => ' finely chopped '], 1);
+if ($nutrition[2] !== '12' || $nutrition[8] !== 'finely chopped')
+   throw new RuntimeException('A valid cup estimate must survive with the numeric nutrition.');
+foreach (['chopped 2', 'Chopped', 'finely-chopped', str_repeat('a', 33), 7, [], null] as $invalid) {
+   $nutrition = recipe_line_nutrition(['calories' => '12', 'ounces_cup'=>'4', 'cup_estimate' => $invalid], 1);
+   if ($nutrition[2] !== '12' || $nutrition[8] !== '')
+      throw new RuntimeException('Invalid cup estimate metadata must be ignored without losing nutrition.');
+}
+$blank = recipe_line_rows([['name' => '', 'amount' => '', 'unit' => '', 'comment' => '',
+   'nutrition' => ['cup_estimate' => '2 cups']]]);
+if ($blank !== [])
+   throw new RuntimeException('Invalid cup estimate metadata must not turn a blank editor row into an ingredient.');

@@ -113,6 +113,12 @@ function repair_batch(PDO $db, array $rows): array
       $items[$i]['source'] = $food['description'];
       $items[$i]['changes'] = $plans[$i][$id]['changes'];
       $items[$i]['reason'] = $match['reason'];
+      if (isset($plans[$i][$id]['cup_estimate'])) {
+         $source = $plans[$i][$id]['cup_estimate'];
+         $items[$i]['cup_estimate'] = $source;
+         $grams = round($items[$i]['changes']['ounces_cup'] * 28.349523125, 2);
+         $items[$i]['reason'] .= " Estimated $grams g/cup from $source.";
+      }
       if (!$rows[$i]['ounces_cup'] && !isset($items[$i]['changes']['ounces_cup']))
          $items[$i]['reason'] .= ' No unambiguous cup weight; left blank.';
       $details = usda_food_details($food);
@@ -143,6 +149,10 @@ function repair_apply(PDO $db, array $plans, array $ids): array
             $assign[] = "`$field`=?";
          }
          if (!$assign) continue;
+         if (isset($changes['ounces_cup'], $plans[$id][2])) {
+            $assign[] = 'cup_estimate=?';
+            $changes['cup_estimate'] = $plans[$id][2];
+         }
          $write = $db->prepare('UPDATE ingredients SET ' . implode(', ', $assign) . ' WHERE id=?');
          $write->execute([...array_values($changes), $id]);
          if (!$write->rowCount()) continue;
@@ -179,7 +189,7 @@ try {
       $batch = array_slice($state['pending'], $state['processed'], 5);
       $items = $batch ? repair_batch($dbh, $batch) : [];
       foreach ($items as $i => $item)
-         if ($item['changes']) $state['plans'][$item['id']] = [$batch[$i], $item['changes']];
+         if ($item['changes']) $state['plans'][$item['id']] = [$batch[$i], $item['changes'], $item['cup_estimate'] ?? null];
       $state['processed'] += count($batch);
       repair_reply(['done'=>$state['processed'] === count($state['pending']), 'processed'=>$state['processed'], 'items'=>$items]);
    }

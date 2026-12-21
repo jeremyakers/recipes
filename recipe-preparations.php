@@ -27,9 +27,13 @@ function prepared_recipe(array $draft, array $library): array
 function prepared_food(array $raw, string $form): array
 {
    if (!$form || in_array($form, ['raw','cooked','uncooked','boiled','steamed','baked','roasted','drained','melted'], true)) return $raw;
-   $weight = preparation_weight($raw, $form);
+   unset($raw['cup_estimate']);
+   $weight = preparation_weight($raw, $form, $conflicting);
+   $estimate = $weight === null && !$conflicting ? preparation_cut_estimate($raw, $form) : null;
    if ($weight !== null) {
       $raw['prepared_ounces'] = $weight;
+   } elseif ($estimate !== null) {
+      [$raw['prepared_ounces'], $raw['cup_estimate']] = $estimate;
    } elseif (!preg_match('/\b' . preg_quote($form, '/') . '\b/i', $raw['description'] ?? '')) {
       // A lone generic conversion can still be used for the same food,
       // but a visibly different cut must not silently supply its weight.
@@ -67,13 +71,14 @@ function preparation_catalog(array $queries, array $ids = []): array
    foreach ($forms as $i => [$form, $extra, $scallions]) {
       $direct = array_column($data['results'][$i], null, 'fdcId');
       $options = array_column($data['results'][$extra], null, 'fdcId') + $direct;
-      $sources = $explicit = [];
+      $sources = $explicit = $estimated = [];
       $nutritionOnly = [];
       foreach ($options as $id => $option) {
          if (!isset($data['foods'][$id])) continue;
          $sources[$id] = prepared_food($data['foods'][$id], $form);
          if (isset($sources[$id]['prepared_ounces'])) {
-            $explicit[$id] = $option;
+            if (isset($sources[$id]['cup_estimate'])) $estimated[$id] = $option;
+            else $explicit[$id] = $option;
          } elseif (!isset($direct[$id]) || !preg_match('/\b' . preg_quote($form, '/') . '\b/i', $option['description'])) {
             // A different cut rules out the conversion, not the vegetable's
             // nutrients. Only fall back to the raw vegetable, not prepared foods.
@@ -88,8 +93,9 @@ function preparation_catalog(array $queries, array $ids = []): array
       }
       $data['results'][$i] = array_slice(array_merge(
          usda_rank_options(array_values($explicit), $sources),
-         $explicit ? [] : $nutritionOnly,
-         usda_rank_options(array_values(array_diff_key($options, $explicit)), $sources)
+         usda_rank_options(array_values($estimated), $sources),
+         $explicit || $estimated ? [] : $nutritionOnly,
+         usda_rank_options(array_values(array_diff_key($options, $explicit + $estimated)), $sources)
       ), 0, 10);
    }
    $data['results'] = array_slice($data['results'], 0, count($queries));

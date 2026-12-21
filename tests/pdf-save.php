@@ -41,7 +41,8 @@ $dbh->exec("CREATE TEMPORARY TABLE ingredients (
    fat DOUBLE NOT NULL DEFAULT 0,
    protein DOUBLE NOT NULL DEFAULT 0,
    fiber DOUBLE NOT NULL DEFAULT 0,
-   ounces_cup DOUBLE NOT NULL DEFAULT 0
+   ounces_cup DOUBLE NOT NULL DEFAULT 0,
+   cup_estimate VARCHAR(32) NOT NULL DEFAULT ''
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 $dbh->exec("CREATE TEMPORARY TABLE recipes (
    id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -168,7 +169,8 @@ function pdf_test_count(PDO $dbh, string $sql, array $params = []): int
 function pdf_test_lines(PDO $dbh, int $recipeId): array
 {
    $query = $dbh->prepare('SELECT ri.amount, ri.unit, ri.comment, ri.pos, i.name,
-      i.`size`, i.serving_size, i.calories, i.carbs, i.fat, i.protein, i.fiber, i.ounces_cup
+      i.`size`, i.serving_size, i.calories, i.carbs, i.fat, i.protein, i.fiber, i.ounces_cup,
+      i.cup_estimate
       FROM recipe_ingredients ri JOIN ingredients i ON i.id = ri.ingredient
       WHERE ri.recipe = ? ORDER BY ri.pos');
    $query->execute([$recipeId]);
@@ -233,9 +235,11 @@ try {
             'nutrition' => ['serving_size' => '999', 'calories' => '999', 'size' => null,
                'fdcId' => 5, 'description' => 'Butter']],
          ['name' => 'lemon zest', 'amount' => '1', 'unit' => 'tbs', 'comment' => '', 'handwritten' => '1/2',
-            'nutrition' => ['calories' => 5, 'ounces_cup' => 3.2, 'serving_size' => '', 'protein' => '0.2']],
+            'nutrition' => ['calories' => 5, 'ounces_cup' => 3.2, 'serving_size' => '', 'protein' => '0.2',
+               'cup_estimate' => ' finely chopped ']],
          ['name' => 'salt', 'amount' => '', 'unit' => '', 'comment' => 'to taste'],
-         ['name' => 'flour', 'amount' => '2', 'unit' => '', 'comment' => ''],
+         ['name' => 'flour', 'amount' => '2', 'unit' => '', 'comment' => '',
+            'nutrition' => ['calories' => 10, 'cup_estimate' => '2 cups chopped']],
          ['name' => 'Berry Pie', 'amount' => '', 'unit' => '', 'comment' => '(page 3)'],
       ],
    ];
@@ -270,8 +274,10 @@ try {
       'case 1: the lemon zest line was not saved.');
    pdf_test_expect((float) $lines['lemon zest']['calories'] === 5.0 && (float) $lines['lemon zest']['ounces_cup'] === 3.2
       && (float) $lines['lemon zest']['protein'] === 0.2 && (float) $lines['lemon zest']['serving_size'] === 0.0
-      && (float) $lines['lemon zest']['size'] === 0.0,
-      'case 1: new line nutrition must pass through with missing values as 0.');
+      && (float) $lines['lemon zest']['size'] === 0.0 && $lines['lemon zest']['cup_estimate'] === 'finely chopped',
+      'case 1: new line nutrition and its source cut must pass through with missing values as 0.');
+   pdf_test_expect((float) $lines['flour']['calories'] === 10.0 && $lines['flour']['cup_estimate'] === '',
+      'case 1: invalid source cut metadata must be ignored without losing valid nutrition.');
    pdf_test_expect((float) $lines['salt']['amount'] === 0.0 && (int) $lines['salt']['unit'] === 7
       && $lines['salt']['comment'] === 'to taste', 'case 1: an unmeasured line must store as unmeasured.');
    pdf_test_expect((float) $lines['flour']['amount'] === 0.0 && (int) $lines['flour']['unit'] === 7
@@ -299,6 +305,9 @@ try {
    pdf_test_expect($payload['lines'][1]['handwritten'] === '1/2', 'case 1: the handwritten note was lost from the payload.');
    pdf_test_expect($payload['lines'][0]['nutrition']['calories'] === '999'
       && $payload['lines'][1]['nutrition']['calories'] === 5, 'case 1: line nutrition was lost from the payload.');
+   pdf_test_expect($payload['lines'][1]['nutrition']['cup_estimate'] === 'finely chopped'
+      && !array_key_exists('cup_estimate', $payload['lines'][3]['nutrition']),
+      'case 1: the normalized payload must keep valid source cuts and omit invalid ones.');
 
    // 2. Repeating the call is idempotent: nothing is saved or written twice.
    $before = pdf_test_count($dbh, 'SELECT COUNT(*) FROM recipes');
@@ -465,6 +474,35 @@ try {
    $unlinked = pdf_test_lines($dbh, 6);
    pdf_test_expect((float) $unlinked['Unlinked']['amount'] === 0.0 && $unlinked['Unlinked']['comment'] === '',
       'case 17: an unlinked ingredient must remain unknown.');
+
+   // 18. Blank library completion stores a source cut, but never replaces an
+   //     existing cup conversion or estimate.
+   pdf_test_seed($dbh);
+   $dbh->exec("INSERT INTO ingredients (id, name, ounces_cup, cup_estimate)
+      VALUES (4, 'Carrots', 0, ''), (5, 'Parsnips', 120, 'diced'), (6, 'Celery', 4, '')");
+   $dbh->beginTransaction();
+   save_recipe_lines($dbh, 2, [
+      ['name' => 'Carrots', 'amount' => '2', 'unit' => '5', 'comment' => '',
+         'complete_existing' => '4', 'nutrition' => ['serving_size' => '50', 'calories' => '20',
+            'ounces_cup' => '110', 'cup_estimate' => ' chopped ']],
+      ['name' => 'Parsnips', 'amount' => '2', 'unit' => '5', 'comment' => '',
+         'complete_existing' => '5', 'nutrition' => ['serving_size' => '60', 'calories' => '25',
+            'ounces_cup' => '110', 'cup_estimate' => 'chopped']],
+      ['name'=>'Celery', 'amount'=>'1', 'unit'=>'5', 'complete_existing'=>'6',
+         'nutrition'=>['serving_size'=>'100', 'calories'=>'15', 'ounces_cup'=>'3', 'cup_estimate'=>'chopped']],
+   ]);
+   $dbh->commit();
+   $completed = pdf_test_lines($dbh, 2);
+   pdf_test_expect($completed['Celery']['cup_estimate'] === '' && (float)$completed['Celery']['ounces_cup'] === 4.0,
+      'case 18: a manual weight must not be flagged as estimated.');
+   pdf_test_expect((float) $completed['Carrots']['calories'] === 20.0
+      && (float) $completed['Carrots']['ounces_cup'] === 110.0
+      && $completed['Carrots']['cup_estimate'] === 'chopped',
+      'case 18: blank completion must store a valid source cut.');
+   pdf_test_expect((float) $completed['Parsnips']['calories'] === 25.0
+      && (float) $completed['Parsnips']['ounces_cup'] === 120.0
+      && $completed['Parsnips']['cup_estimate'] === 'diced',
+      'case 18: blank completion must preserve existing conversions and estimates.');
 
    echo "pdf_save_item checks passed\n";
 } finally {

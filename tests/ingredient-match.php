@@ -174,4 +174,26 @@ expect_match([96.0,70.0], array_map(static fn($m)=>round($m['food']['ounces_cup'
 $wrong = ingredient_match_decisions($pair, ['White mushrooms, sliced'], [], [
    match_decision(0, 'existing','White mushrooms, sliced')], null);
 expect_match('review', $wrong[0]['status'], 'never substitute sliced for whole');
+
+$scallion = ['fdcId'=>170005, 'description'=>'Onions, spring or scallions (includes tops and bulb), raw',
+   'dataType'=>'SR Legacy', 'foodPortions'=>[['amount'=>1, 'modifier'=>'cup, chopped', 'gramWeight'=>100]]];
+$mincedLine = ['name'=>'Scallions, minced', 'amount'=>'1', 'unit'=>'cups', 'comment'=>''];
+$mincedDraft = ['name'=>'Minced scallions', 'instructions'=>'', 'usdaOnly'=>true, 'lines'=>[$mincedLine]];
+$mincedCatalog = static fn()=>['results'=>[[$scallion]], 'foods'=>[170005=>$scallion]];
+$estimated = match_recipe_ingredients($mincedDraft, [], [], $mincedCatalog,
+   static fn()=>[match_decision(0, 'matched', null, 170005)])[0];
+expect_match(100.0, round($estimated['food']['ounces_cup'] * 28.349523125, 3), 'minced scallion estimated weight');
+expect_match('chopped', $estimated['food']['cup_estimate'], 'match exposes the estimate source cut');
+expect_match(true, str_contains($estimated['reason'], 'Estimated USDA weight: 100 g per cup from chopped.'),
+   'match reason distinguishes estimated grams per cup');
+$exactScallion = ['fdcId'=>170006, 'dataType'=>'Foundation'] + $scallion;
+$exactScallion['foodPortions'] = [['amount'=>1, 'modifier'=>'cup, minced', 'gramWeight'=>90]];
+$exactCatalog = static fn()=>['results'=>[[$scallion, $exactScallion]],
+   'foods'=>[170005=>$scallion, 170006=>$exactScallion]];
+$exact = match_recipe_ingredients($mincedDraft, [], [], $exactCatalog,
+   static fn()=>[match_decision(0, 'matched', null, 170005)])[0];
+expect_match(170006, $exact['food']['fdcId'], 'exact equivalent candidate replaces an estimated one');
+expect_match(90.0, round($exact['food']['ounces_cup'] * 28.349523125, 3), 'exact candidate weight');
+expect_match(false, isset($exact['food']['cup_estimate']) || str_contains($exact['reason'], 'Estimated'),
+   'exact match has no estimate flag');
 echo "Ingredient matching fixture tests passed.\n";

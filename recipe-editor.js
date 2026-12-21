@@ -26,6 +26,8 @@
 
    function clearNutrition(row) {
       for (const input of row.querySelectorAll('[data-ingredient-nutrient]')) input.value = '';
+      const estimate = row.querySelector('[data-cup-estimate]');
+      if (estimate) estimate.value = '';
    }
 
    function updateIngredient(row) {
@@ -71,6 +73,8 @@
          : 'Existing ingredient — already in your ingredient library.';
       if (note.textContent !== message) note.textContent = message;
       fields.hidden = fields.disabled = !(isNew || complete.checked);
+      const estimate = row.querySelector('[data-cup-estimate]');
+      if (estimate && existing && !complete.checked) estimate.value = existing.cup_estimate || '';
       for (const key of ['size', 'ounces_cup']) {
          const conversion = fields.querySelector(`[data-ingredient-nutrient="${key}"]`);
          conversion.disabled = Boolean(complete.checked && decimal(existing[key]) > 0);
@@ -87,6 +91,15 @@
       updateMeasure(row);
    }
 
+   function cupEstimateNote(row, existing, complete) {
+      const source = row.querySelector('[data-cup-estimate]')?.value.trim() ?? '';
+      if (!source) return '';
+      const entered = row.querySelector('[data-ingredient-nutrient="ounces_cup"]').value;
+      const ounces = existing && (!complete || decimal(existing.ounces_cup) > 0) ? existing.ounces_cup : entered;
+      return decimal(ounces) > 0
+         ? `Estimated ${Number((decimal(ounces) * 28.349523125).toFixed(2))} g/cup from ${source}` : '';
+   }
+
    function updateSummary(row, {name, existing, complete, missing} = {}) {
       const details = row.querySelector('summary');
       const summary = row.querySelector('[data-ingredient-summary]');
@@ -98,6 +111,8 @@
          if (complete) extras.push('library update pending');
          if (missing?.length) extras.push(`missing ${missing.join(', ')}`);
          else if (!existing || complete) extras.push('nutrition entered');
+         const estimate = cupEstimateNote(row, existing, complete);
+         if (estimate) extras.push(estimate);
       }
       if (row.querySelector('[data-ingredient-unmeasured]').checked) extras.push('amount unknown');
       if (row.querySelector('[data-ingredient-comment]').value.trim()) extras.push('note added');
@@ -152,7 +167,12 @@
       refreshEstimates();
    });
    rows.addEventListener('input', function (event) {
-      if (event.target.matches('[data-ingredient-name], [data-ingredient-amount], [data-ingredient-unit], [data-ingredient-comment], [data-ingredient-nutrient]'))
+      const row = event.target.closest('[data-ingredient-row]');
+      if (event.target.matches('[data-ingredient-nutrient="ounces_cup"]')) {
+         const estimate = row.querySelector('[data-cup-estimate]');
+         if (estimate) estimate.value = '';
+      }
+      if (event.target.matches('[data-ingredient-name], [data-ingredient-amount], [data-ingredient-unit], [data-ingredient-comment], [data-ingredient-nutrient], [data-cup-estimate]'))
          refreshEstimates();
    });
    rows.addEventListener('click', function (event) {

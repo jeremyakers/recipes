@@ -86,32 +86,100 @@ $draft = ['lines' => [
 $prepared = prepared_recipe($draft, ['White mushrooms, sliced']);
 expect_preparation(['White mushrooms, whole','White mushrooms, sliced','whole wheat flour','Rice, cooked'],
    array_column($prepared['lines'], 'name'), 'do not reuse a different form when the correct one is absent');
+$mincedDraft = ['lines' => [['name'=>'Scallions, minced', 'preparation'=>'', 'unit'=>'cups', 'comment'=>'']]];
+expect_preparation('Scallions, minced', prepared_recipe($mincedDraft, ['Scallions, chopped'])['lines'][0]['name'],
+   'a related-cut estimate never changes preparation identity');
 expect_preparation(null, usda_food_details(prepared_food($mushrooms, 'grated'))['ounces_cup'],
    'do not silently substitute the first USDA measure for a different cut');
+
+$cuts = ['description' => 'Carrots, raw', 'foodPortions' => [
+   ['gramWeight' => 90, 'amount' => 1, 'modifier' => 'cup, finely chopped'],
+   ['gramWeight' => 100, 'amount' => 1, 'modifier' => 'cup, chopped'],
+   ['gramWeight' => 110, 'amount' => 1, 'modifier' => 'cup, diced'],
+   ['gramWeight' => 120, 'amount' => 1, 'modifier' => 'cup, sliced'],
+   ['gramWeight' => 160, 'amount' => 1, 'modifier' => 'cup, whole'],
+]];
+$minced = prepared_food($cuts, 'minced');
+expect_preparation(90 / 28.349523125, $minced['prepared_ounces'], 'minced prefers finely chopped');
+expect_preparation('finely chopped', $minced['cup_estimate'], 'estimated raw food records only its source cut');
+expect_preparation('finely chopped', usda_food_details($minced)['cup_estimate'], 'estimated details retain source cut');
+expect_preparation('Estimated 90 g/cup from finely chopped · 0/5 nutrients', usda_coverage($minced),
+   'coverage labels the estimated grams and source');
+$exact = prepared_food($cuts, 'finely chopped');
+expect_preparation(false, isset($exact['cup_estimate']) || isset(usda_food_details($exact)['cup_estimate']),
+   'exact portions are not estimates');
+foreach ([
+   'minced' => [100, 'chopped', 1],
+   'finely chopped' => [100, 'chopped', 1],
+   'coarsely chopped' => [100, 'chopped', 0],
+   'diced' => [100, 'chopped', 0],
+   'thinly sliced' => [120, 'sliced', 0],
+] as $form => [$grams, $source, $remove]) {
+   $food = $cuts;
+   if ($remove) array_shift($food['foodPortions']);
+   if ($form === 'diced') $food['foodPortions'] = array_values(array_filter($food['foodPortions'],
+      static fn($portion) => !str_contains($portion['modifier'], 'diced')));
+   $estimated = prepared_food($food, $form);
+   expect_preparation([$grams / 28.349523125, $source], [$estimated['prepared_ounces'], $estimated['cup_estimate']],
+      "related fresh cut for $form");
+}
+$chopped = $cuts;
+$chopped['foodPortions'] = array_values(array_filter($chopped['foodPortions'],
+   static fn($portion) => $portion['modifier'] !== 'cup, chopped'));
+$choppedEstimate = prepared_food($chopped, 'chopped');
+expect_preparation([110 / 28.349523125, 'diced'], [$choppedEstimate['prepared_ounces'], $choppedEstimate['cup_estimate']],
+   'chopped can use a diced weight');
+$whole = ['description' => 'Carrots, raw', 'foodPortions' => [$cuts['foodPortions'][4]]];
+expect_preparation(null, usda_food_details(prepared_food($whole, 'minced'))['ounces_cup'],
+   'whole is not a cut estimate');
+$cooked = $cuts;
+$cooked['description'] = 'Carrots, cooked';
+expect_preparation(null, usda_food_details(prepared_food($cooked, 'minced'))['ounces_cup'],
+   'do not change cooking state for an estimate');
+$conflicting = $cuts;
+array_shift($conflicting['foodPortions']);
+$conflicting['foodPortions'][] = ['gramWeight' => 105, 'amount' => 1, 'modifier' => 'cup, chopped'];
+expect_preparation(null, usda_food_details(prepared_food($conflicting, 'minced'))['ounces_cup'],
+   'conflicting related-cut weights are not an estimate');
+$exactConflict = $cuts;
+$exactConflict['foodPortions'][] = ['gramWeight' => 90, 'amount' => 1, 'modifier' => 'cup, minced'];
+$exactConflict['foodPortions'][] = ['gramWeight' => 95, 'amount' => 1, 'modifier' => 'cup, minced'];
+expect_preparation(null, usda_food_details(prepared_food($exactConflict, 'minced'))['ounces_cup'],
+   'conflicting exact weights cannot be bypassed with a related cut');
 // Model the local search limit: branded products crowd out the raw vegetable
 // unless the query specifies raw. USDA measures chopped, not minced, onions.
 function usda_rank_options(array $options, array $foods): array
 {
-   return $options; // At most one candidate per fixture query.
+   foreach ($options as &$option)
+      $option['coverage'] = usda_coverage($foods[$option['fdcId']]);
+   return $options; // Preserve candidate order within exact and estimated groups.
 }
 function usda_catalog_with_coverage(array $queries, array $ids): array
 {
    $onion = ['fdcId'=>1, 'description'=>'Onions, spring or scallions, raw', 'dataType'=>'SR Legacy',
       'foodPortions'=>[['amount'=>1, 'gramWeight'=>100, 'modifier'=>'cup, chopped']]];
    $brand = ['fdcId'=>2, 'description'=>'Scallion cream cheese', 'dataType'=>'Branded'];
-   return ['foods'=>[1=>$onion, 2=>$brand], 'results'=>array_map(static fn($q) => match ($q) {
+   $exact = ['fdcId'=>3, 'description'=>'Carrots, raw', 'dataType'=>'SR Legacy',
+      'foodPortions'=>[['amount'=>1, 'gramWeight'=>90, 'modifier'=>'cup, minced']]];
+   $related = ['fdcId'=>4, 'description'=>'Carrots, raw', 'dataType'=>'SR Legacy',
+      'foodPortions'=>[['amount'=>1, 'gramWeight'=>100, 'modifier'=>'cup, chopped']]];
+   return ['foods'=>[1=>$onion, 2=>$brand, 3=>$exact, 4=>$related], 'results'=>array_map(static fn($q) => match ($q) {
       'scallions raw' => [$onion],
       'scallions', 'scallion cream cheese' => [$brand],
+      'Carrots' => [$related, $exact],
       default => [],
    }, $queries)];
 }
 $search = preparation_catalog(['Scallions, minced', 'green onion', 'spring onions, chopped',
-   'scallion cream cheese', 'scallions, cooked']);
-expect_preparation([[1],[1],[1],[2],[]], array_map(static fn($rows) => array_column($rows, 'fdcId'),
-   $search['results']), 'raw scallions without changing branded or cooked searches');
-expect_preparation(true, str_contains($search['results'][0][0]['coverage'], 'No minced portion'), 'flag missing portion');
-expect_preparation(null, usda_food_details(prepared_food($search['foods'][1], 'minced'))['ounces_cup'],
-   'do not copy a chopped weight into minced scallions');
-expect_preparation(100 / 28.349523125, prepared_food($search['foods'][1], 'chopped')['prepared_ounces'],
-   'keep the measured chopped weight');
+   'scallion cream cheese', 'scallions, cooked', 'Carrots, minced']);
+expect_preparation([[1],[1],[1],[2],[],[3,4]], array_map(static fn($rows) => array_column($rows, 'fdcId'),
+   $search['results']), 'raw scallions and exact portions before related-cut estimates');
+expect_preparation('Estimated 100 g/cup from chopped · 0/5 nutrients', $search['results'][0][0]['coverage'],
+   'flag minced scallion estimate with its measured weight and source');
+$minced = prepared_food($search['foods'][1], 'minced');
+expect_preparation(100 / 28.349523125, $minced['prepared_ounces'], 'approximate minced scallions from chopped');
+expect_preparation('chopped', $minced['cup_estimate'], 'minced scallions cite chopped, not an exact portion');
+$chopped = prepared_food($search['foods'][1], 'chopped');
+expect_preparation(100 / 28.349523125, $chopped['prepared_ounces'], 'keep the measured chopped weight');
+expect_preparation(false, isset($chopped['cup_estimate']), 'exact chopped scallions are not flagged');
 echo "Preparation tests passed.\n";

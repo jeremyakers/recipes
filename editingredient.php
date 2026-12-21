@@ -1,6 +1,7 @@
 <?php
 require __DIR__.'/header.php';
 require_editor();
+require_once __DIR__ . '/recipe-lines.php';
 
 $ingredientid = (int) ($_POST['ingredientid'] ?? $_GET['ingredientid'] ?? 0);
 $returnrecipe = (int) ($_GET['returnrecipe'] ?? $_POST['returnrecipe'] ?? 0);
@@ -36,6 +37,8 @@ if(isset($_POST['save']))
          $errors['numbers'] = 'Package, conversion and nutrition values must be numbers.';
    }
    $name = trim($ingredient['name']);
+   $ingredient['cup_estimate'] = (float)$ingredient['ounces_cup'] > 0
+      ? recipe_line_cup_estimate($_POST['cup_estimate'] ?? '') : '';
    if($name === '')
       $errors['name'] = 'Enter an ingredient name.';
 
@@ -45,7 +48,7 @@ if(isset($_POST['save']))
       $data['name'] = $name;
       foreach($data as $field => $value)
       {
-         if($value === '')
+         if($value === '' && $field !== 'cup_estimate')
             $data[$field] = $field === 'units' ? 1 : 0;
       }
       if((float) $data['size'] != 0)
@@ -65,14 +68,14 @@ if(isset($_POST['save']))
          // editing package details, or unlinking a recipe.
          if ($linkedSave) {
             $data = array_diff_key($data, $nutritionLabels);
-            if (!isset($_POST['ounces_cup'])) unset($data['ounces_cup']);
+            if (!isset($_POST['ounces_cup'])) unset($data['ounces_cup'], $data['cup_estimate']);
          }
          $assignments = array_map(static fn($field) => "`$field` = ?", array_keys($data));
          $sql = 'UPDATE ingredients SET ' . implode(', ', $assignments) . ' WHERE id = ? AND recipe = ?';
          $params = [...array_values($data), $ingredientid, $previousLink];
       }
       else
-         $sql = 'INSERT INTO ingredients (name, "size", cost, units, recipe, serving_size, calories, carbs, fat, protein, fiber, ounces_cup) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)';
+         $sql = 'INSERT INTO ingredients (name, "size", cost, units, recipe, serving_size, calories, carbs, fat, protein, fiber, ounces_cup, cup_estimate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)';
       try {
          $result = $dbh->prepare($sql);
          $result->execute($params);
@@ -124,7 +127,7 @@ $saveFailed = isset($_POST['save']) && !$saved;
 $missing = false;
 if($ingredientid && !$deleted && !$saveFailed)
 {
-   $result = dbquery('SELECT name, "size", cost, recipe, serving_size, calories, carbs, fat, protein, fiber, units, ounces_cup FROM ingredients WHERE id = ?', $dbh, [$ingredientid]);
+   $result = dbquery('SELECT name, "size", cost, recipe, serving_size, calories, carbs, fat, protein, fiber, units, ounces_cup, cup_estimate FROM ingredients WHERE id = ?', $dbh, [$ingredientid]);
    $ingredient = db_fetch_array($result);
    if(!$ingredient)
    {
@@ -226,6 +229,12 @@ ui_start($title, 'ingredients', 'ingredient.css');
             </div>
          </details>
          <?php if (!$cupGrams) { ?>
+         <input type="hidden" name="cup_estimate" data-cup-estimate value="<?= h($ingredient['cup_estimate'] ?? '') ?>">
+         <p class="muted" data-cup-estimate-note <?= empty($ingredient['cup_estimate']) ? 'hidden' : '' ?>>
+            <?php if (!empty($ingredient['cup_estimate'])) { ?>
+               Estimated <?= round((float)$ingredient['ounces_cup'] * 28.349523125, 2) ?> g/cup from <?= h($ingredient['cup_estimate']) ?>.
+            <?php } ?>
+         </p>
          <details <?= $saveFailed || isset($_GET['estimate']) ? 'open' : '' ?>>
              <summary>Weight and volume conversion</summary>
              <p class="muted">Enter the weight of one selected volume unit, for example 4 ounces per cup.</p>

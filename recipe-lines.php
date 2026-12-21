@@ -42,6 +42,16 @@ function recipe_line_amount($value, $line)
    return $amount;
 }
 
+// Optional source cut for a cup conversion (for example, "chopped"). Bad
+// metadata is ignored rather than making an otherwise usable line unsavable.
+function recipe_line_cup_estimate($value): string
+{
+   if (!is_string($value))
+      return '';
+   $value = trim($value);
+   return preg_match('/^[a-z ]{1,32}$/D', $value) === 1 ? $value : '';
+}
+
 function recipe_line_rows($rows)
 {
    if (!is_array($rows)) {
@@ -70,7 +80,7 @@ function recipe_line_rows($rows)
       $amount = trim((string) $amount);
       // A blank editor row may already have a unit selected.
       if ($name === '' && $amount === '' && trim($comment) === ''
-          && is_array($nutrition) && !array_filter($nutrition, static function ($value) {
+          && is_array($nutrition) && !array_filter(array_diff_key($nutrition, ['cup_estimate'=>true]), static function ($value) {
              return $value !== null && (!is_string($value) || trim($value) !== '');
           })) {
          continue;
@@ -116,6 +126,7 @@ function recipe_line_nutrition($nutrition, $line)
       }
       $values[] = $value === '' ? 0 : $value;
    }
+   $values[] = $values[7] > 0 ? recipe_line_cup_estimate($nutrition['cup_estimate'] ?? null) : '';
    return $values;
 }
 
@@ -148,8 +159,8 @@ function save_recipe_lines($dbh, $recipeid, $rows, bool $import = false)
 
    $findIngredient = $dbh->prepare('SELECT id FROM ingredients WHERE name = ? ORDER BY id LIMIT 1');
    $createIngredient = $dbh->prepare('INSERT INTO ingredients (name, cost, units, recipe, `size`,
-      serving_size, calories, carbs, fat, protein, fiber, ounces_cup)
-      VALUES (?, 0, 1, 0, ?, ?, ?, ?, ?, ?, ?, ?)');
+      serving_size, calories, carbs, fat, protein, fiber, ounces_cup, cup_estimate)
+      VALUES (?, 0, 1, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
    $assignments = [];
    foreach ($lines as $line => $row) {
       $findIngredient->execute([$row['name']]);
@@ -165,11 +176,14 @@ function save_recipe_lines($dbh, $recipeid, $rows, bool $import = false)
             $entered = $entered || trim((string) ($nutrition[$key] ?? '')) !== '';
          if ($values[1] <= 0 || !$entered)
             throw new InvalidArgumentException("Ingredient line $line: enter a serving weight and nutrition, or uncheck the library update.");
-         // Never overwrite another editor's work, or an existing conversion.
+         // Never overwrite another editor's work, or an existing conversion or estimate.
          $update = $dbh->prepare('UPDATE ingredients SET `size` = IF(`size` > 0, `size`, ?),
             serving_size = ?, calories = ?, carbs = ?, fat = ?, protein = ?, fiber = ?,
+            cup_estimate = IF(ounces_cup > 0, cup_estimate, ?),
             ounces_cup = IF(ounces_cup > 0, ounces_cup, ?)
             WHERE id = ? AND name = ? AND ' . EMPTY_INGREDIENT_SQL);
+         // Check the old weight before assigning it, so a manual weight stays unflagged.
+         [$values[7], $values[8]] = [$values[8], $values[7]];
          $update->execute([...$values, $id, $row['name']]);
          if (!$update->rowCount())
             throw new InvalidArgumentException("Ingredient line $line: nutrition has already changed. Nothing was overwritten. Reload to use the latest values.");

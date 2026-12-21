@@ -108,6 +108,9 @@ function pdf_save_draft($draft): array
                throw new InvalidArgumentException('The extracted recipe has an invalid nutrition value.');
             $nutrition[$field] = $value;
          }
+         $cupEstimate = recipe_line_cup_estimate($line['nutrition']['cup_estimate'] ?? null);
+         if ($cupEstimate !== '')
+            $nutrition['cup_estimate'] = $cupEstimate;
          $row['nutrition'] = $nutrition;
       }
       $result['lines'][] = $row;
