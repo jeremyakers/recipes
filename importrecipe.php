@@ -1,6 +1,7 @@
 <?php
 require __DIR__ . '/header.php';
 require_once __DIR__ . '/recipe-extract.php';
+require_once __DIR__ . '/recipe-preparations.php';
 require_once __DIR__ . '/recipe-duplicates.php';
 
 header('Content-Type: application/json; charset=utf-8');
@@ -52,7 +53,7 @@ $names = dbquery('SELECT name FROM ingredients ORDER BY name', $dbh)->fetchAll(P
 $categories = dbquery('SELECT name FROM categories ORDER BY name', $dbh)->fetchAll(PDO::FETCH_COLUMN);
 try {
    $recipe = extract_recipe($endpoint, $text, $images, $names, $categories);
-   $response = ['recipe' => $recipe];
+   $response = ['recipe' => prepared_recipe($recipe, $names)];
    if (($_POST['check_duplicates'] ?? '') === '1' && trim($recipe['name'] ?? '') !== '') {
       $saved = dbquery('SELECT r.id, r.name, r.servings, c.name AS category FROM recipes r
          LEFT JOIN categories c ON c.id = r.category ORDER BY r.name', $dbh);

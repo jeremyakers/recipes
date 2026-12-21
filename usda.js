@@ -125,7 +125,8 @@
          status(widget, 'Choose a match to review its nutrition before copying.');
          return;
       }
-      lookup(widget, {fdc_id: id}, 'Loading USDA nutrition…', ({food}, state) => {
+      const query = widget.closest('[data-usda-editor]').querySelector('[data-usda-name]').value;
+      lookup(widget, {fdc_id: id, query}, 'Loading USDA nutrition…', ({food}, state) => {
          previewFood(widget, food, state);
          status(widget, 'Review the USDA values. Nothing has been copied yet.');
       });

@@ -26,8 +26,15 @@
          segments.slice(1).join(' ').trim() + ' ' + segments[0].trim() : text;
       const words = rotated.replace(punctuation, ' ').trim().split(/\s+/).filter(Boolean);
       const tokens = words.map(singular);
-      // Slicing is a preparation note, not a change in preservation or sweetening.
-      const key = tokens.filter(word => word !== 'sliced' || !tokens.includes('frozen')).join(' ');
+      const key = tokens.join(' ');
+      // Keep explicit preparation qualifiers. Only the legacy frozen strawberry
+      // wording treats slicing as a recipe note, unless it has its own qualifier.
+      if (tokens.includes('sliced')
+          && !segments.slice(1).some(part => part.replace(punctuation, ' ').trim() === 'sliced')) {
+         const unsliced = tokens.filter(word => word !== 'sliced').join(' ');
+         if (/^(?:frozen(?: (?:un)?sweetened)?|(?:un)?sweetened frozen) strawberry$/.test(unsliced))
+            return unsliced;
+      }
       // A whole egg is distinct from whites, yolks and egg substitutes.
       if (key === 'whole egg') return 'egg';
       if (key === 'white egg' && segments.length === 2) return 'egg white';

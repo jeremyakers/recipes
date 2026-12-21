@@ -2,6 +2,7 @@
 
 require_once __DIR__ . '/recipe-extract.php';
 require_once __DIR__ . '/usda.php';
+require_once __DIR__ . '/recipe-preparations.php';
 
 function ingredient_match_input($input): ?array
 {
@@ -46,6 +47,9 @@ function ingredient_match_prompt(array $draft, array $ingredients, array $recipe
    $rows = [];
    foreach ($draft['lines'] as $index => $line) {
       $offered = $draft['usdaOnly'] ? [] : ingredient_match_candidates($line['name'], $ingredients);
+      [, $form] = preparation_split($line['name']);
+      if ($form)
+         $offered = array_values(array_filter($offered, static fn($name) => preparation_split($name)[1] === $form));
       $rows[] = ['row' => $index] + $line + [
          'usda' => $results[$index] ?? [],
          'existingIngredients' => $offered,
@@ -192,6 +196,7 @@ function ingredient_match_decisions(array $draft, array $ingredients, array $res
                break;
             case 'existing':
                if (!$draft['usdaOnly'] && is_string($existing) && in_array($existing, $ingredients, true)
+                   && (!preparation_split($line['name'])[1] || preparation_split($line['name'])[1] === preparation_split($existing)[1])
                    && ingredient_match_preserves_pepper_color($line['name'], $existing)) {
                   $match['status'] = 'existing';
                   $match['existing'] = $existing;
@@ -329,13 +334,16 @@ function match_recipe_ingredients(array $draft, array $ingredients, array $recip
       if ($id === null)
          continue;
       $raw = $foods[$id] ?? null;
-      $details = is_array($raw) && ($raw['fdcId'] ?? $id) === $id ? usda_food_details($raw) : null;
       $line = $draft['lines'][$index];
+      [, $form] = preparation_split($line['name']);
+      if ($raw && $form) $raw = prepared_food($raw, $form);
+      $details = is_array($raw) && ($raw['fdcId'] ?? $id) === $id ? usda_food_details($raw) : null;
       if ($details && isset($alternatives[$index]) && !ingredient_match_measure($raw, $line)) {
          foreach ($alternatives[$index] ?? [] as $otherId) {
             $candidate = $foods[$otherId] ?? null;
             if (($candidate['fdcId'] ?? null) !== $otherId)
                continue;
+            if ($form) $candidate = prepared_food($candidate, $form);
             $measure = ingredient_match_measure($candidate, $line);
             if (!$measure)
                continue;

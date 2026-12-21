@@ -142,6 +142,13 @@ incomplete. An ordinary measured ingredient still requires a positive amount.
 
 ## USDA FoodData Central
 
+When a recipe specifies a preparation that affects measurement, imports
+distinguish entries such as **White mushrooms, whole** and **White mushrooms,
+sliced**. The model reads the preparation at measurement time, not just the
+finished dish. One USDA food can supply different cup weights for each form.
+Check the proposed name and portion before saving, especially if the recipe
+doesn't explicitly state when the food is cut.
+
 When saving or importing recipes, an ingredient without nutrition can link
 to a recipe with a unique matching title. This also works if the referenced
 recipe is added later. Use **Ingredients → Link recipes** to confirm similar

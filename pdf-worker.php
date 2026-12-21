@@ -10,6 +10,7 @@ require_once __DIR__ . '/recipe-duplicates.php';
 require_once __DIR__ . '/recipe-lines.php';
 require_once __DIR__ . '/recipe-photos.php';
 require_once __DIR__ . '/ingredient-match.php';
+require_once __DIR__ . '/recipe-preparations.php';
 require_once __DIR__ . '/pdf-scan.php';
 require_once __DIR__ . '/pdf-save.php';
 
@@ -31,7 +32,7 @@ function pdf_ingredients(PDO $db, array $draft, array $names): array
    $saved = $db->query('SELECT id,name,category,servings FROM recipes')->fetchAll();
    if (recipe_title_matches($draft['name'], $saved)) return $draft;
    $recipes = array_column($saved, 'name');
-   $matches = match_recipe_ingredients($draft + ['usdaOnly' => false], $names, $recipes, 'usda_catalog_with_coverage',
+   $matches = match_recipe_ingredients($draft + ['usdaOnly' => false], $names, $recipes, 'preparation_catalog',
       static fn($request) => ingredient_match_qwen(recipe_import_endpoint(), $request));
    $used = [];
    foreach ($matches as $i => $match) {
@@ -86,7 +87,7 @@ function pdf_process(PDO $db, string $id): void
       $names = $db->query('SELECT name FROM ingredients')->fetchAll(PDO::FETCH_COLUMN);
       $draft = extract_recipe($endpoint, 'Extract only the recipe with this title: ' . $group['title'], $images, $names, $categories);
       unset($images);
-      $draft = pdf_ingredients($db, $draft, $names);
+      $draft = pdf_ingredients($db, prepared_recipe($draft, $names), $names);
       pdf_save_item($db, $id, $position, $group['pages'], $draft, $paths);
    }
    $skipped = count(array_filter($pages, static fn($titles) => !$titles));

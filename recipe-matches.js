@@ -186,7 +186,7 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
       refresh();
       if (!id) return;
       try {
-         const response = await fetch('getdata.php?' + new URLSearchParams({format: 'json', fdc_id: id}));
+         const response = await fetch('getdata.php?' + new URLSearchParams({format: 'json', fdc_id: id, query:item.draft.line.name}));
          const result = await response.json();
          if (item.lookup !== lookup || !items.includes(item)) return;
          if (!response.ok || !result.food) throw new Error(result?.error || 'Could not load USDA nutrition.');

@@ -191,6 +191,7 @@ function usda_food_details(array $food): ?array
       $nutrients[$missing[0]] = 0.0;
    }
    return ['description' => $food['description'], 'serving_size' => $serving] + $nutrients + [
-      'ounces_cup' => $gramsPerCup !== null ? $gramsPerCup / 28.349523125 : null,
+      'ounces_cup' => array_key_exists('prepared_ounces', $food) ? $food['prepared_ounces']
+         : ($gramsPerCup !== null ? $gramsPerCup / 28.349523125 : null),
    ];
 }

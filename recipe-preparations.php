@@ -1,0 +1,79 @@
+<?php
+require_once __DIR__ . '/preparation.php';
+
+// Choose a library name before matching, so the review, editor and PDF
+// worker all see the same ingredient. Do not reinterpret a later cooking step.
+function prepared_recipe(array $draft, array $library): array
+{
+   foreach ($draft['lines'] as &$line) {
+      [$base, $named] = preparation_split($line['name']);
+      $form = preparation_form($line['preparation'] ?? '');
+      if (!$named && in_array($form, ['raw', 'drained', 'melted'], true)) continue;
+      if ($named === 'raw' && $form && $form !== 'raw') $named = '';
+      $form = $named ?: $form;
+      if (!$form || !$base || preg_match('/\b(?:page|pg\.)\s*\d/i', $line['comment'])) continue;
+      // A count of intact items already conveys "whole". Avoid renaming
+      // every egg or apple unless the library distinguishes preparations.
+      $volume = in_array($line['unit'], ['cups', 'tbs', 'tsp'], true);
+      $variant = preparation_identity($base, $form, $library);
+      if ($form === 'whole' && preg_match('/\b(egg|eggs|milk|whole|wheat|grain|rice|oats)\b/i', $base)) continue;
+      if (!$named && !$volume && !in_array($variant, $library, true)
+          && !in_array($form, ['cooked', 'uncooked'], true)) continue;
+      $line['name'] = $variant;
+   }
+   return $draft;
+}
+
+function prepared_food(array $raw, string $form): array
+{
+   if (!$form || in_array($form, ['raw','cooked','uncooked','boiled','steamed','baked','roasted','drained','melted'], true)) return $raw;
+   $weight = preparation_weight($raw, $form);
+   if ($weight !== null) {
+      $raw['prepared_ounces'] = $weight;
+   } elseif (!preg_match('/\b' . preg_quote($form, '/') . '\b/i', $raw['description'] ?? '')) {
+      // A lone generic conversion can still be used for the same food,
+      // but a visibly different cut must not silently supply its weight.
+      foreach ($raw['foodPortions'] ?? [] as $portion) {
+         $text = ($portion['modifier'] ?? '') . ' ' . ($portion['portionDescription'] ?? '');
+         if (preg_match('/\b(whole|pieces|sliced?|slices|diced|chopped|grated|shredded|packed|minced|florets)\b/i', $text)
+             && usda_grams_per_cup(['foodPortions'=>[$portion]], null)) {
+            $raw['prepared_ounces'] = null;
+            break;
+         }
+      }
+   }
+   return $raw;
+}
+
+function preparation_catalog(array $queries, array $ids = []): array
+{
+   $searches = $queries;
+   $forms = [];
+   foreach ($queries as $i => $query) {
+      [$base, $form] = preparation_split($query);
+      if (!$form || in_array($form, ['cooked','uncooked','raw','baked','boiled','roasted','steamed'], true)) continue;
+      $forms[$i] = [$form, count($searches)];
+      $searches[] = $base;
+   }
+   $data = usda_catalog_with_coverage($searches, $ids);
+   foreach ($forms as $i => [$form, $extra]) {
+      $direct = array_column($data['results'][$i], null, 'fdcId');
+      $options = array_column($data['results'][$extra], null, 'fdcId') + $direct;
+      $sources = $explicit = [];
+      foreach ($options as $id => $option) {
+         if (!isset($data['foods'][$id])) continue;
+         $sources[$id] = prepared_food($data['foods'][$id], $form);
+         if (isset($sources[$id]['prepared_ounces'])) {
+            $explicit[$id] = $option;
+         } elseif (!isset($direct[$id]) || !preg_match('/\b' . preg_quote($form, '/') . '\b/i', $option['description'])) {
+            unset($options[$id]);
+         }
+      }
+      $data['results'][$i] = array_slice(array_merge(
+         usda_rank_options(array_values($explicit), $sources),
+         usda_rank_options(array_values(array_diff_key($options, $explicit)), $sources)
+      ), 0, 10);
+   }
+   $data['results'] = array_slice($data['results'], 0, count($queries));
+   return $data;
+}

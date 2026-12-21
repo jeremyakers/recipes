@@ -59,7 +59,7 @@ function repair_batch(PDO $db, array $rows): array
    $titles = array_map('strtolower', $db->query('SELECT name FROM recipes')->fetchAll(PDO::FETCH_COLUMN));
    $names = array_column($rows, 'name');
    $queries = array_values(array_unique(array_merge(...array_map('repair_search_names', $names))));
-   $catalog = usda_catalog_with_coverage($queries);
+   $catalog = preparation_catalog($queries);
    $byName = array_combine($queries, $catalog['results']);
    foreach ($rows as $i => $row) {
       $name = $row['name'];

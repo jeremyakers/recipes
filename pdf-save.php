@@ -93,6 +93,8 @@ function pdf_save_draft($draft): array
       // Handwritten margin notes travel with the draft for the editor review.
       if (is_string($line['handwritten'] ?? null))
          $row['handwritten'] = trim($line['handwritten']);
+      if (!empty($line['preparation']))
+         $row['preparation'] = $line['preparation'];
       if (is_array($line['nutrition'] ?? null)) {
          $nutrition = [];
          foreach (PDF_SAVE_NUTRITION_FIELDS as $field) {

@@ -158,4 +158,20 @@ $sized = ['foodPortions' => [
 expect_match(64 / 28.349523125, ingredient_match_count_size($sized, $line), 'large stalk');
 $line['comment'] = 'stalks';
 expect_match(null, ingredient_match_count_size($sized, $line), 'never guess between sizes');
+$mushrooms = ['fdcId'=>169251, 'description'=>'Mushrooms, white, raw', 'dataType'=>'SR Legacy',
+   'foodPortions'=>[
+      ['amount'=>1,'modifier'=>'cup, pieces or slices','gramWeight'=>70],
+      ['amount'=>1,'modifier'=>'cup, whole','gramWeight'=>96],
+   ]];
+$pair = ['name'=>'Mixed platter', 'instructions'=>'Serve chilled.', 'usdaOnly'=>false, 'lines'=>[]];
+foreach (['whole','sliced'] as $prep)
+   $pair['lines'][] = ['name'=>"White mushrooms, $prep",'amount'=>'1','unit'=>'cups','comment'=>''];
+$both = match_recipe_ingredients($pair, [], [], static fn()=>[
+   'results'=>[[$mushrooms],[$mushrooms]], 'foods'=>[169251=>$mushrooms]],
+   static fn()=>[match_decision(0,'matched',null,169251),match_decision(1,'matched',null,169251)]);
+expect_match([96.0,70.0], array_map(static fn($m)=>round($m['food']['ounces_cup']*28.349523125), $both),
+   'one USDA ID supplies separate whole and sliced cup weights');
+$wrong = ingredient_match_decisions($pair, ['White mushrooms, sliced'], [], [
+   match_decision(0, 'existing','White mushrooms, sliced')], null);
+expect_match('review', $wrong[0]['status'], 'never substitute sliced for whole');
 echo "Ingredient matching fixture tests passed.\n";

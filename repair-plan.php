@@ -56,6 +56,9 @@ function repair_plan(array $ingredient, array $foods, array $line): array
       if (!is_int($id) || $id <= 0 || !is_array($food) || ($food['fdcId'] ?? $id) !== $id)
          continue;
       $details = usda_food_details($food);
+      [, $form] = preparation_split($line['name']);
+      if ($details && $form)
+         $details = usda_food_details(prepared_food($food, $form));
       if ($details === null
           || !ingredient_match_preserves_pepper_color($line['name'], $details['description'])
           || usda_positive_number($details['serving_size']) === null)
@@ -84,7 +87,8 @@ function repair_plan(array $ingredient, array $foods, array $line): array
       }
 
       if ($cup && ($ounces = usda_positive_number($details['ounces_cup'])) !== null
-          && ($ounces = repair_cup_weight($food, $ounces, $line['name'])) !== null)
+          && (preparation_weight($food, $form) !== null ||
+              ($ounces = repair_cup_weight($food, $ounces, $line['name'])) !== null))
          $changes['ounces_cup'] = $ounces;
       if ($count && ($ounces = ingredient_match_count_size($food, $line)) !== null) {
          $size = $units * $ounces;

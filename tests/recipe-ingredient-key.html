@@ -43,13 +43,25 @@
       same(['Peaches', 'peach']);
       const saved = 'Strawberries, frozen, unsweetened';
       const imported = 'frozen sliced unsweetened strawberries';
-      same([saved, imported, 'Frozen unsweetened sliced strawberries']);
+      same([saved, imported, 'Frozen unsweetened sliced strawberries',
+         'Strawberries, frozen sliced unsweetened']);
+      const savedSliced = 'Strawberries, frozen unsweetened, sliced';
+      same([savedSliced, 'Strawberries, frozen, unsweetened, sliced']);
       different([saved, 'frozen sliced sweetened strawberries', 'fresh sliced strawberries',
-         'frozen unsweetened raspberries', 'frozen whole unsweetened strawberries']);
+         'frozen unsweetened raspberries', 'frozen whole unsweetened strawberries', savedSliced]);
       equal(slicedNote(imported, saved, 'thawed'), 'thawed — sliced');
       equal(slicedNote(imported, saved, 'thinly sliced'), 'thinly sliced');
       equal(slicedNote(imported, imported, ''), '');
+      equal(slicedNote(imported, savedSliced, 'thawed'), 'thawed');
       equal(key('Granola Bars'), key('granola bar'));
+
+      // An explicit preparation can go before the food or after a comma.
+      const preparations = ['whole', 'sliced', 'chopped', 'diced', 'shredded', 'cooked', 'raw'];
+      for (const prep of preparations)
+         same([`White mushrooms, ${prep}`, `${prep} white mushrooms`]);
+      different(['White mushrooms', ...preparations.map(prep => `White mushrooms, ${prep}`)]);
+      same(['Carrots, frozen, sliced', 'frozen sliced carrots']);
+      different(['Carrots, frozen', 'Carrots, frozen, sliced', 'Carrots, frozen, diced']);
 
       // Different foods and qualifiers must never merge.
       different([
