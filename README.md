@@ -138,6 +138,18 @@ incomplete. An ordinary measured ingredient still requires a positive amount.
 
 ## USDA FoodData Central
 
+From **Ingredients → Fill missing data**, preview changes across the library.
+The same action on a PDF results page limits the scan to ingredients used in
+saved recipes linked to that import. Changes still apply to shared library
+records. No PDF needs to be uploaded or scanned again.
+
+For ingredients with saved nutrition, only missing conversions are eligible.
+USDA nutrients are rescaled to your serving weight and compared with
+allowances for label rounding. The local model chooses among compatible
+records. Recipe references and uncertain matches are left for manual review.
+Uncheck any suggestions you do not want before applying. An entry edited
+since the preview is skipped, not overwritten.
+
 The dropdown and local model share the same ranking. A measured cup weight
 can outweigh one missing nutrient. If USDA lists calories and three of the
 four gram values, the fourth starts at an editable **0 (assumed)**. The list

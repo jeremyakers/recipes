@@ -310,9 +310,12 @@ if ($job) {
    </section>
    <?php if ($items): ?>
    <section id="pdf-results" class="panel">
-      <h2>Extracted recipes (<?= count($items) ?>)</h2>
-      <p class="muted">New recipes are imported automatically and wait in Needs review until you check them. Recipes already in the book are changed only when you open and save one.</p>
-      <div class="table-wrap">
+       <h2>Extracted recipes (<?= count($items) ?>)</h2>
+       <p class="muted">New recipes are imported automatically and wait in Needs review until you check them. To accept import changes to a recipe already in the book, open and save it.</p>
+       <?php if (array_filter(array_column($items, 'recipe'))): ?>
+       <p><a class="button" id="pdf-repair" href="repair.php?job=<?= h($jobId) ?>">Fill missing data</a></p>
+       <?php endif ?>
+       <div class="table-wrap">
       <table>
          <thead><tr><th>Title</th><th>Pages</th><th>Status</th><th>Open</th></tr></thead>
          <tbody>

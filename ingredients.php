@@ -46,9 +46,10 @@
 <div class="page-heading">
    <h1>Ingredients</h1>
    <?php if($can_edit) { ?>
-      <div class="actions">
-         <a href="pricereport.php">Update prices</a>
-         <a class="button primary" href="editingredient.php">New ingredient</a>
+       <div class="actions">
+          <a href="pricereport.php">Update prices</a>
+          <a class="button" id="ingredient-repair" href="repair.php">Fill missing data</a>
+          <a class="button primary" href="editingredient.php">New ingredient</a>
       </div>
    <?php } ?>
 </div>
