@@ -233,7 +233,7 @@ if ($recipeid && !$editingLines) {
 }
 $unitData = dbquery('SELECT id, sname, multiplier, in_cup FROM units ORDER BY id', $dbh)->fetchAll();
 $units = array_column($unitData, 'sname', 'id');
-$ingredientData = dbquery('SELECT name, "size", units, recipe, serving_size, calories, carbs, fat, protein, fiber, ounces_cup FROM ingredients ORDER BY name, id', $dbh)->fetchAll();
+$ingredientData = dbquery('SELECT id, name, "size", units, recipe, serving_size, calories, carbs, fat, protein, fiber, ounces_cup FROM ingredients ORDER BY name, id', $dbh)->fetchAll();
 $ingredientNames = array_column($ingredientData, 'name');
 $ingredientNamesFolded = array_map('strtolower', $ingredientNames);
 $scrollToIngredients = ($_POST['scrollto'] ?? $_GET['scrollto'] ?? '') === 'ingredient';
@@ -506,6 +506,7 @@ ui_start($title, 'recipes', 'recipe-editor.css');
                   <?php } ?>
                </dl>
                <p class="muted" id="draft-estimate-status"></p>
+               <ul id="estimate-issues" hidden></ul>
                <button type="button" class="button" id="use-draft-estimates" aria-describedby="estimate-copy-help" disabled>Use estimates</button>
             </div>
          </div>

@@ -189,7 +189,7 @@ ui_start($title, 'ingredients', 'ingredient.css');
                <label class="field">Units per package <input type="text" inputmode="decimal" name="units" value="<?= h($ingredient['units']) ?>"></label>
             </div>
          </details>
-         <details <?= $saveFailed ? 'open' : '' ?>>
+         <details <?= $saveFailed || isset($_GET['estimate']) ? 'open' : '' ?>>
              <summary>Weight and volume conversion</summary>
              <p class="muted">Enter the weight of one selected volume unit, for example 4 ounces per cup.</p>
              <div class="grid">

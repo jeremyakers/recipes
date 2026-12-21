@@ -331,3 +331,6 @@
       grid-column: 1 / -1;
    }
 }
+#estimate-issues { padding-left: 1.1rem; font-size: .92rem; }
+#estimate-issues li { margin-bottom: .65rem; overflow-wrap: anywhere; }
+#estimate-issues a { font-weight: 650; }

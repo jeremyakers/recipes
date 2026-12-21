@@ -112,6 +112,23 @@
    const servingsInput = document.querySelector('[name=servings]');
    const estimatedValues = Array.from(document.querySelectorAll('[data-draft-nutrient]'));
    const draftStatus = document.getElementById('draft-estimate-status');
+   const issues = document.getElementById('estimate-issues');
+   const opened = new Set();
+   window.addEventListener('focus', async () => {
+      if (!opened.size) return;
+      try {
+         const response = await fetch('ingredient-estimates.php', {cache: 'no-store'});
+         if (!response.ok) throw new Error();
+         const records = await response.json();
+         for (const record of records) {
+            const existing = ingredientsByName.get(record.name.toLowerCase());
+            if (existing?.id === record.id && opened.has(record.id)) Object.assign(existing, record);
+         }
+         refreshEstimates();
+      } catch {
+         draftStatus.textContent = 'Could not refresh the ingredient library. Return to this tab to retry.';
+      }
+   });
    const useDraft = document.getElementById('use-draft-estimates');
    const useSaved = document.getElementById('use-calculated-nutrition');
    const savedStatus = document.getElementById('saved-estimate-status');
@@ -149,45 +166,65 @@
 
       let weight = 0;
       let linked = false;
-      let missingWeight = false;
-      let missingServingSize = false;
+      const problems = [];
       const totals = Object.fromEntries(nutrients.map(key => [key, 0]));
       for (const line of draft) {
-         if (line.unmeasured) {
-            missingWeight = true;
+         const existing = ingredientsByName.get(line.name.toLowerCase());
+         const unit = units.get(line.unit);
+         const amount = ingredientAmount(line.amount);
+         if (line.unmeasured || !line.name || !unit || !Number.isFinite(amount) || amount <= 0) {
+            problems.push({line, reason: !line.name ? 'ingredient name' : !unit && !line.unmeasured ? 'unit' : 'amount'});
             continue;
          }
-         const existing = ingredientsByName.get(line.name.toLowerCase());
          if (existing && Number(existing.recipe) > 0) {
             linked = true;
             continue;
          }
          const data = existing || Object.fromEntries(Array.from(line.row.querySelectorAll('[data-ingredient-nutrient]'),
             field => [field.dataset.ingredientNutrient, field.value]));
-         const unit = units.get(line.unit);
-         const amount = ingredientAmount(line.amount);
          const inCup = decimal(unit?.in_cup);
          const multiplier = decimal(unit?.multiplier);
          const ounces = inCup > 0 ? amount / inCup * decimal(data.ounces_cup)
             : multiplier === 0 ? amount * decimal(data.size) / (existing ? decimal(data.units) : 1)
             : amount * multiplier;
-         if (!line.name || !Number.isFinite(amount) || amount <= 0 || !Number.isFinite(ounces) || ounces <= 0) {
-            missingWeight = true;
+         const servingSize = decimal(data.serving_size);
+         const missing = [];
+         if (!Number.isFinite(ounces) || ounces <= 0)
+            missing.push(inCup > 0 ? 'weight per cup' : 'weight per item');
+         if (!(servingSize > 0)) missing.push('serving size (g)');
+         if (missing.length) {
+            problems.push({line, existing, reason: missing.join(' and ')});
             continue;
          }
          const grams = ounces * gramsPerOunce;
          weight += grams;
-         const servingSize = decimal(data.serving_size);
-         if (!(servingSize > 0)) {
-            missingServingSize = true;
-            continue;
-         }
          for (const key of nutrients) {
             const value = decimal(data[key]);
             totals[key] += value >= 0 ? value * grams / servingSize : NaN;
          }
       }
-      const ready = draft.length > 0 && servings > 0 && !linked && !missingWeight && !missingServingSize;
+      const ready = draft.length > 0 && servings > 0 && !linked && !problems.length;
+      issues.replaceChildren();
+      issues.hidden = !problems.length;
+      for (const {line, existing, reason} of problems) {
+         const item = document.createElement('li');
+         const action = document.createElement(existing ? 'a' : 'button');
+         action.textContent = line.name || 'Unnamed ingredient';
+         if (existing) {
+            action.href = `editingredient.php?ingredientid=${existing.id}&estimate=1`;
+            action.target = '_blank';
+            action.rel = 'noopener';
+            action.addEventListener('click', () => opened.add(existing.id));
+         } else {
+            action.type = 'button';
+            action.addEventListener('click', () => {
+               line.row.querySelector('details').open = true;
+               line.row.scrollIntoView({block:'center'});
+            });
+         }
+         item.append(action, ` — missing ${reason}`);
+         issues.append(item);
+      }
       const estimates = {
          ...Object.fromEntries(nutrients.map(key => [key, totals[key] / servings])),
          energy_density: totals.calories / weight,
@@ -200,9 +237,8 @@
       useDraft.disabled = !ready || estimatedValues.some(output => output.textContent === '—');
       const status = !draft.length ? 'Add ingredients to see estimates.'
          : !(servings > 0) ? 'Enter a serving count to see estimates.'
-         : missingWeight ? 'Missing ingredient amount, unit or weight conversion.'
+         : problems.length ? 'Tap an ingredient to fix missing details. Library entries open in a new tab. Save there, then return here.'
          : linked ? 'For linked recipes, use the saved calculation below.'
-         : missingServingSize ? 'Missing an ingredient’s serving size.'
          : useDraft.disabled ? 'Missing nutrient values. Use 0 only when the label says zero.'
          : 'Based on the current ingredients and servings.';
       if (status !== draftStatus.textContent) draftStatus.textContent = status;
