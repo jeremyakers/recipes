@@ -344,17 +344,25 @@
       for (const {line, existing, reason, selector} of problems) {
          const item = document.createElement('li');
          const action = document.createElement(existing ? 'a' : 'button');
-         action.textContent = line.name || 'Unnamed ingredient';
+         const title = document.createElement('strong');
+         title.textContent = line.name || 'Unnamed ingredient';
+         action.className = 'button';
          if (existing) {
+            action.textContent = 'Edit library entry ↗';
+            action.setAttribute('aria-label', `Edit ${line.name} in the ingredient library (new tab)`);
             action.href = `editingredient.php?ingredientid=${existing.id}&estimate=1`;
             action.target = '_blank';
             action.rel = 'noopener';
             action.addEventListener('click', () => opened.add(existing.id));
          } else {
             action.type = 'button';
+            action.textContent = reason === 'amount' ? 'Edit amount' : 'Edit ingredient';
+            action.setAttribute('aria-label', `${action.textContent}: ${title.textContent}`);
             action.addEventListener('click', () => editIngredient(line, selector));
          }
-         item.append(action, ` — missing ${reason}`);
+         const description = document.createElement('span');
+         description.textContent = line.unmeasured ? 'Amount marked unknown. Uncheck “Amount unknown” to enter one.' : `Missing ${reason}.`;
+         item.append(title, description, action);
          issues.append(item);
       }
       const estimates = {
@@ -369,7 +377,7 @@
       useDraft.disabled = !ready || estimatedValues.some(output => output.textContent === '—');
       const status = !draft.length ? 'Add ingredients to see estimates.'
          : !(servings > 0) ? 'Enter a serving count to see estimates.'
-         : problems.length ? 'Choose an ingredient to fix missing details. Some library entries open in a new tab.'
+         : problems.length ? 'Estimates need the details below. Library entries open in a new tab.'
          : useDraft.disabled ? 'Missing nutrient values. Use 0 only when the label says zero.'
          : linked.length ? `Includes linked recipes (${linked.join('; ')}). Their weights are estimated from calories and energy density.`
          : 'Based on the current ingredients and servings.';
@@ -725,11 +733,13 @@
                if (image.dispatched) return;
                image.dispatched = true;
                pending.textContent = 'Selected to attach on save';
-               document.dispatchEvent(new CustomEvent('recipe-import-image', {detail: {file: compressedFile}}));
+               document.dispatchEvent(new CustomEvent('recipe-import-image', {detail: {file: compressedFile, preview}}));
             },
          };
          preview.src = url;
          preview.alt = `Photo ${number}`;
+         preview.dataset.photoDigest = digest;
+         if (attached) preview.dataset.attached = '1';
          pending.textContent = attached ? 'Already attached' : 'Ready to read';
          const hold = mode.value === 'review';
          remove.type = 'button';
@@ -750,7 +760,12 @@
             choosePhotos.focus();
          });
          images.set(remove, image);
-         item.append(preview, pending, remove);
+         const full = document.createElement('a');
+         full.href = url;
+         full.target = '_blank';
+         full.rel = 'noopener';
+         full.append(preview);
+         item.append(full, pending, remove);
          attachments.append(item);
          refreshPhotoCount();
          if (!hold) image.attach();

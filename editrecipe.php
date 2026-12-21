@@ -522,6 +522,11 @@ ui_start($title, 'recipes', 'recipe-editor.css');
                   <?php } ?>
                </dl>
                <p class="muted" id="draft-estimate-status"></p>
+               <div id="estimate-photos" hidden>
+                  <strong>Check the source photos</strong>
+                  <p class="muted">Tap a photo to open it full-size in a new tab.</p>
+                  <div class="actions"></div>
+               </div>
                <ul id="estimate-issues" hidden></ul>
                <button type="button" class="button" id="use-draft-estimates" aria-describedby="estimate-copy-help" disabled>Use estimates</button>
             </div>
@@ -633,6 +638,6 @@ ui_start($title, 'recipes', 'recipe-editor.css');
 <?php } ?>
 <?php if ($matchingAvailable) { ?><script src="recipe-matches.js?v=<?= filemtime(__DIR__ . '/recipe-matches.js') ?>" defer></script><?php } ?>
 <script src="recipe-editor.js?v=<?= filemtime(__DIR__ . '/recipe-editor.js') ?>" defer></script>
-<script src="recipe-photos.js" defer></script>
+<script src="recipe-photos.js?v=<?= filemtime(__DIR__ . '/recipe-photos.js') ?>" defer></script>
 <?php if ($usdaAvailable) { ?><script src="usda.js?v=<?= filemtime(__DIR__ . '/usda.js') ?>" defer></script><?php } ?>
 <?php ui_end(); ?>
