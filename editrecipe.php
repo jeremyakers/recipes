@@ -71,7 +71,8 @@ if ($recipeid || $pdfItemId !== false) {
          // A proposal belongs to the recipe it links to; while the scan was
          // uncertain it links to no recipe and fills a new draft here. A
          // reviewed proposal is never offered as a draft again.
-         $matchesRecipe = $row && $recipeid && (int) $row['recipe'] === $recipeid && $row['status'] !== 'reviewed';
+         $matchesRecipe = $row && $recipeid && (int) $row['recipe'] === $recipeid
+            && in_array($row['status'], ['existing', 'saved', 'uncertain'], true);
          $matchesDraft = $row && !$recipeid && $row['recipe'] === null && $row['status'] === 'uncertain';
          $pdfItem = $matchesRecipe || $matchesDraft ? $row : null;
          if ($pdfItem || ($row && $recipeid && (int) $row['recipe'] === $recipeid))
@@ -84,7 +85,7 @@ if ($recipeid || $pdfItemId !== false) {
       // Navigation is separate from loading a proposal. On older bookmarks
       // and pre-update save redirects, recover the last import for this recipe.
       if ($recipeid && !$pdfReturn) {
-         $return = $dbh->prepare('SELECT id, job FROM pdf_items WHERE recipe = ?
+            $return = $dbh->prepare('SELECT id, job, status FROM pdf_items WHERE recipe = ?
             ORDER BY (id = ?) DESC, id DESC LIMIT 1');
          $return->execute([$recipeid, (int) ($_GET['pdf_return'] ?? 0)]);
          $pdfReturn = $return->fetch();
@@ -163,20 +164,24 @@ if (isset($_POST['save'])) {
                // recipe; an ordinary save leaves it in Needs review.
                $dbh->prepare('UPDATE recipes SET import_pending = 0 WHERE id = ? AND import_pending = 1')
                   ->execute([$recipeid]);
-               if ($pdfItem) {
+               if ($pdfReturn && ($pdfItem || isset($_GET['pdf_return']))) {
                   $dbh->prepare("UPDATE pdf_items SET status = 'reviewed' WHERE id = ? AND recipe = ?")
-                     ->execute([$pdfItemId, $recipeid]);
+                     ->execute([$pdfReturn['id'], $recipeid]);
                }
-               $dbh->prepare("UPDATE pdf_items SET status = 'reviewed' WHERE recipe = ? AND status = 'new'")
+               $dbh->prepare("UPDATE pdf_items SET status = 'reviewed' WHERE recipe = ? AND status IN ('new','saved_new')")
                   ->execute([$recipeid]);
+            } elseif ($pdfReturn && ($pdfItem || isset($_GET['pdf_return']) || $importPending)) {
+               $dbh->prepare("UPDATE pdf_items SET status = CASE WHEN status='new' THEN 'saved_new' ELSE 'saved' END
+                  WHERE id=? AND recipe=? AND status IN ('new','existing','uncertain')")
+                  ->execute([$pdfReturn['id'], $recipeid]);
             }
          } elseif ($pdfItem) {
             // An uncertain scan filled a new draft: link the item to the saved
             // recipe, and leave it pending for review unless the cook confirmed it.
-            $status = ($_POST['pdf_reviewed'] ?? '') === '1' ? 'reviewed' : 'new';
+            $status = ($_POST['pdf_reviewed'] ?? '') === '1' ? 'reviewed' : 'saved_new';
             $dbh->prepare('UPDATE pdf_items SET recipe = ?, status = ? WHERE id = ? AND recipe IS NULL AND status = ?')
                ->execute([$savedId, $status, $pdfItemId, $pdfItem['status']]);
-            if ($status === 'new')
+            if ($status === 'saved_new')
                $dbh->prepare('UPDATE recipes SET import_pending = 1 WHERE id = ? AND import_pending = 0')
                   ->execute([$savedId]);
          }
@@ -356,12 +361,6 @@ ui_start($title, 'recipes', 'recipe-editor.css');
       <p class="error" role="alert"><?= h($error) ?><?php if ($incompletePost || ($status === 409 && isset($_POST['save']))) { ?>
          <a href="<?= h($editorUrl) ?>" target="_blank" rel="noopener">Open editor (new tab)</a>
       <?php } ?></p>
-   <?php } ?>
-   <?php if ($importPending || $pdfItem) { ?>
-      <div class="panel" id="pdf-review-confirm">
-         <label><input type="checkbox" id="pdf-review-mark" name="pdf_reviewed" value="1" form="recipe-editor-form"> Mark reviewed</label>
-         <p class="muted">Check this box and tap Save recipe to confirm your review. Missing information will still be flagged.</p>
-      </div>
    <?php } ?>
    <?php if ($importAvailable) { ?>
       <details class="panel" id="import"<?= $reviewImport || ($_GET['import'] ?? '') === '1' ? ' open' : '' ?> data-has-recipe="<?= $recipeid ? '1' : '0' ?>" data-upload-limit="<?= (int) ini_get('max_file_uploads') ?>"<?= $pdfItem && $pdfAuto ? ' data-pdf-item="' . (int) $pdfItem['id'] . '"' : '' ?>>
@@ -558,6 +557,9 @@ ui_start($title, 'recipes', 'recipe-editor.css');
        <?php if (!$incompletePost) { ?><input type="hidden" name="lines_complete" value="1"><?php } ?>
       <div class="actions save-recipe">
          <button type="submit" class="button primary"<?= $incompletePost ? ' disabled' : '' ?>>Save recipe</button>
+         <?php if ($importPending || $pdfItem || ($pdfReturn && $pdfReturn['status'] === 'saved' && isset($_GET['pdf_return']))) { ?>
+            <label id="pdf-review-confirm"><input type="checkbox" id="pdf-review-mark" name="pdf_reviewed" value="1"<?= ($_POST['pdf_reviewed'] ?? '') === '1' ? ' checked' : '' ?>> Mark reviewed</label>
+         <?php } ?>
          <a href="#ingredients">Ingredients</a>
          <a href="#nutrition">Nutrition</a>
       </div>

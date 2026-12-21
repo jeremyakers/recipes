@@ -51,7 +51,11 @@ It groups consecutive pages by title and checks for existing recipes before
 creating anything. New recipes have public text like other recipes; only
 upload recipes you intend to publish. Source page pictures are home-only.
 
-New recipes stay in **Needs review** until you mark them reviewed and save.
+New recipes stay in **Needs review** until you confirm review. Applying a
+suggestion checks **Mark reviewed** beside **Save recipe**. Uncheck it
+before saving if you want to finish later. The import list distinguishes
+saved edits from reviewed items. You can also mark a row reviewed there
+without applying suggestions.
 Missing ingredients, instructions or nutrition independently keep a recipe in
 that list. Existing matches are proposals: open the result, compare it with
 the saved recipe, choose changes, and save. Check quantities, page boundaries

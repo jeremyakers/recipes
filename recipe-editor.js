@@ -485,7 +485,13 @@
          },
          prepareRow, resolveIngredientName,
          setCategory: value => { category.value = value; categorySet = true; },
-         afterApply: () => { refreshEstimates(); refreshInstructionsButton(); matchImportedRows(); },
+         afterApply: () => {
+            const reviewed = document.getElementById('pdf-review-mark');
+            if (reviewed) reviewed.checked = true;
+            refreshEstimates();
+            refreshInstructionsButton();
+            matchImportedRows();
+         },
       }) : null;
 
       function showMarginNotes(lines) {

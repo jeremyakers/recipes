@@ -60,11 +60,23 @@
 .pdf-item-existing { color: var(--muted); }
 
 #pdf-upload-status:not(:empty) { margin-bottom: 12px; }
-#pdf-results tr:target {
+#pdf-results tr.progress-reviewed {
    background: var(--sage);
+}
+#pdf-results .pdf-item-reviewed { background: var(--green); color: white; }
+#pdf-results tr:is(.progress-saved, .progress-saved_new) { background: #fff6df; }
+#pdf-results :is(.pdf-item-saved,.pdf-item-saved_new) { background: #ffe6ac; color: #664009; }
+#pdf-results tr:target {
    outline: 2px solid var(--green);
    outline-offset: -2px;
    scroll-margin-top: 24px;
+}
+#pdf-results td:last-child { min-width: 11rem; }
+#pdf-results td:last-child form { margin-top: 6px; }
+@media (max-width:650px) {
+   #pdf-results tr[id] { padding-inline: 10px; }
+   #pdf-results td:last-child { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+   #pdf-results td:last-child form { margin: 0; }
 }
 @media (max-width: 650px) {
    #pdf-results thead, #pdf-jobs thead { display: none; }

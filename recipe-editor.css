@@ -17,6 +17,21 @@
    font-size: .9rem;
 }
 .save-recipe button { margin-right: auto; }
+.save-recipe:has(#pdf-review-confirm) button { margin-right: 0; }
+#pdf-review-confirm {
+   display: flex;
+   align-items: center;
+   gap: 6px;
+   min-height: 44px;
+   margin-right: auto;
+   cursor: pointer;
+}
+#pdf-review-mark { width: 20px; height: 20px; margin: 0; }
+@media (max-width: 560px) {
+   .save-recipe:has(#pdf-review-confirm) { justify-content: space-between; gap: 4px; padding-block: 6px; }
+   .save-recipe:has(#pdf-review-confirm) a { flex-basis: 48%; text-align: center; }
+   #pdf-review-confirm { margin-right: 0; }
+}
 #recipe-editor-form :is(input, select, [contenteditable], button) { scroll-margin-bottom: 90px; }
 #recipe-editor-form .field { justify-content: end; }
 @media (max-width: 380px) {

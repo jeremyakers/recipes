@@ -78,7 +78,8 @@ function pdf_import_item_label(string $status): string
       'new' => 'Needs review',
       'existing' => 'Compare changes',
       'uncertain' => 'Uncertain',
-      'reviewed' => 'Reviewed',
+      'reviewed' => '✓ Reviewed',
+      'saved', 'saved_new' => 'Changes saved',
       default => 'Unknown',
    };
 }
@@ -88,7 +89,7 @@ function pdf_import_item_link(array $row): ?string
    $recipe = (int) $row['recipe'];
    $id = (int) $row['id'];
    $status = (string) $row['status'];
-   if ($status === 'existing' && $recipe)
+   if (in_array($status, ['existing','saved'], true) && $recipe)
       return 'editrecipe.php?recipeid=' . $recipe . '&review=1&pdf_item=' . $id . '#import';
    if ($status === 'uncertain')
       return $recipe > 0
@@ -208,7 +209,7 @@ function pdf_import_complete(PDO $edit): void
 function pdf_import_post(): void
 {
    $action = $_POST['action'] ?? null;
-   if (!is_string($action) || !in_array($action, ['start', 'chunk', 'complete', 'retry'], true))
+   if (!is_string($action) || !in_array($action, ['start', 'chunk', 'complete', 'retry', 'review'], true))
       pdf_import_json(['error' => 'Unknown import request.'], 400);
    if (!valid_recipe_token())
       pdf_import_json(['error' => 'Reload this page and try again.'], 403);
@@ -218,6 +219,17 @@ function pdf_import_post(): void
    $edit = recipe_connection('recipes_edit');
    session_write_close();
    try {
+      if ($action === 'review') {
+         $job = pdf_import_job_id($_POST['job'] ?? null);
+         $item = (int) ($_POST['item'] ?? 0);
+         if (!$job || !$item) pdf_import_json(['error'=>'Invalid import.'], 400);
+         $edit->prepare("UPDATE pdf_items p JOIN recipes r ON r.id=p.recipe
+            SET r.import_pending=IF(p.status IN ('new','saved_new'),0,r.import_pending), p.status='reviewed'
+            WHERE p.job=? AND p.id=? AND p.status IN ('new','saved_new','existing','saved')")
+            ->execute([$job, $item]);
+         header("Location: pdf-import.php?job=$job#item-$item", true, 303);
+         exit;
+      }
       match ($action) {
          'start' => pdf_import_start($edit),
          'chunk' => pdf_import_chunk($edit),
@@ -311,7 +323,9 @@ if ($job) {
    <?php if ($items): ?>
    <section id="pdf-results" class="panel">
        <h2>Extracted recipes (<?= count($items) ?>)</h2>
-       <p class="muted">New recipes are imported automatically and wait in Needs review until you check them. To accept import changes to a recipe already in the book, open and save it.</p>
+       <?php $counts = array_count_values(array_column($items, 'status')); ?>
+       <p><strong><?= $counts['reviewed'] ?? 0 ?> of <?= count($items) ?> reviewed</strong> · <?= ($counts['saved'] ?? 0) + ($counts['saved_new'] ?? 0) ?> saved but not marked reviewed</p>
+       <p class="muted">Mark reviewed when you’re finished. This won’t apply any remaining suggestions.</p>
        <?php if (array_filter(array_column($items, 'recipe'))): ?>
        <p><a class="button" id="pdf-repair" href="repair.php?job=<?= h($jobId) ?>">Fill missing data</a></p>
        <?php endif ?>
@@ -323,11 +337,20 @@ if ($job) {
             $link = pdf_import_item_link($item);
             $title = trim((string) $item['title']);
          ?>
-         <tr id="item-<?= (int) $item['id'] ?>">
-            <td><?= h($title !== '' ? $title : '(untitled)') ?><?php if (trim((string) $item['message']) !== ''): ?><br><small><?= h($item['message']) ?></small><?php endif ?></td>
+         <tr id="item-<?= (int) $item['id'] ?>" class="progress-<?= h($item['status']) ?>">
+            <td><?= h($title !== '' ? $title : '(untitled)') ?><?php if (trim((string) $item['message']) !== '' && !in_array($item['status'], ['saved','saved_new','reviewed'], true)): ?><br><small><?= h($item['message']) ?></small><?php endif ?></td>
             <td><?= h($item['pages']) ?></td>
             <td><span class="pdf-status pdf-item-<?= h((string) $item['status']) ?>"><?= h(pdf_import_item_label((string) $item['status'])) ?></span></td>
-            <td><?php if ($link): ?><a href="<?= h($link) ?>"><?= $item['status'] === 'existing' ? 'Review changes' : 'Open' ?></a><?php else: ?>Recipe deleted<?php endif ?></td>
+            <td><?php if ($link): ?><a href="<?= h($link) ?>"><?= in_array($item['status'], ['existing','saved'], true) ? 'Review changes' : 'Open' ?></a>
+               <?php if ($item['recipe'] && in_array($item['status'], ['existing','new','saved','saved_new'], true)): ?>
+                  <form method="post" action="pdf-import.php">
+                     <?= csrf_field() ?>
+                     <input type="hidden" name="job" value="<?= h($jobId) ?>">
+                     <input type="hidden" name="item" value="<?= (int)$item['id'] ?>">
+                     <button type="submit" name="action" value="review">Mark reviewed</button>
+                  </form>
+               <?php endif ?>
+            <?php else: ?>Recipe deleted<?php endif ?></td>
          </tr>
          <?php endforeach ?>
          </tbody>
