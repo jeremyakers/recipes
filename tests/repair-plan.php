@@ -86,4 +86,14 @@ $tomatoes = repair_food(21, $profile, [
 ]);
 expect_repair(149 / 28.349523125, repair_cup_weight($tomatoes, 180 / 28.349523125, 'cherry tomatoes'), 'named variety wins');
 expect_repair(null, repair_cup_weight($tomatoes, 180 / 28.349523125, 'tomatoes'), 'ambiguous generic cup');
+$mushroom = repair_food(22, $profile, [
+   ['amount'=>1, 'modifier'=>'cup, pieces or slices', 'gramWeight'=>70],
+   ['amount'=>1, 'modifier'=>'cup, whole', 'gramWeight'=>96],
+]);
+$mushroom['description'] = 'Mushrooms, white, raw';
+foreach (['whole'=>96, 'sliced'=>70] as $form => $grams) {
+   $name = "White mushrooms, $form";
+   $plans = repair_plan(['name'=>$name] + $saved, [22=>$mushroom], ['name'=>$name] + $cup);
+   expect_repair(['ounces_cup'=>$grams / 28.349523125], $plans[0]['changes'], "repair only the $form conversion");
+}
 echo "repair plan tests passed\n";
