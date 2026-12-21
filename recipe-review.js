@@ -257,6 +257,8 @@
             const unit = row.querySelector('[data-ingredient-unit]');
             const unknown = row.querySelector('[data-ingredient-unmeasured]');
             const current = amount.value.trim();
+            // An inferred batch is never a correction to a user's measurement.
+            if (measure.assumed && (current || unit.value)) continue;
             const sameAmount = Math.abs(ingredientAmount(current) - measure.number) < 0.000001;
             const sameUnit = unit.value === measure.unitId;
             if (sameAmount && sameUnit) continue;
@@ -271,6 +273,11 @@
                   }
                   if (!sameAmount) amount.value = measure.amount;
                   if (!sameUnit) unit.value = measure.unitId;
+                  if (measure.assumed) {
+                     const note = row.querySelector('[data-ingredient-comment]');
+                     if (!note.value.includes('Assumed full batch'))
+                        note.value = [note.value.trim(), 'Assumed full batch'].filter(Boolean).join(' — ');
+                  }
                }});
          }
          return suggestions;

@@ -93,6 +93,8 @@
       const extras = [];
       if (name) {
          extras.push(existing ? 'Existing' : 'New');
+         if (existing?.recipe > 0 && units.get(row.querySelector('[data-ingredient-unit]').value)?.sname === 'count')
+            extras.push('1 count = 1 full batch');
          if (complete) extras.push('library update pending');
          if (missing?.length) extras.push(`missing ${missing.join(', ')}`);
          else if (!existing || complete) extras.push('nutrition entered');
@@ -339,11 +341,12 @@
          }
          if (existing && Number(existing.recipe) > 0) {
             const profile = existing.linked;
-            const portions = profile?.cups_per_serving > 0 && inCup > 0
+            const portions = unit.sname === 'count' ? amount * profile?.servings
+               : profile?.cups_per_serving > 0 && inCup > 0
                ? amount / inCup / profile.cups_per_serving
                : amount * weightPerUnit * gramsPerOunce / decimal(profile?.serving_size);
             if (!profile || !Number.isFinite(portions) || portions <= 0) {
-               problems.push({line, existing, reason: profile ? conversion || 'linked recipe yield' : 'linked recipe nutrition or energy density'});
+               problems.push({line, existing, reason: profile ? conversion || 'linked recipe yield' : 'servings, calories or energy density in the linked recipe'});
                continue;
             }
             linked.push(`${line.name}: ${Number(portions.toFixed(3))} servings`);
@@ -372,9 +375,12 @@
          title.textContent = line.name || 'Unnamed ingredient';
          action.className = 'button';
          if (existing) {
-            action.textContent = 'Edit library entry ↗';
-            action.setAttribute('aria-label', `Edit ${line.name} in the ingredient library (new tab)`);
-            action.href = `editingredient.php?ingredientid=${existing.id}&estimate=1`;
+            const needsRecipe = existing.recipe > 0 && !existing.linked;
+            action.textContent = needsRecipe ? 'Edit recipe ↗' : 'Edit library entry ↗';
+            action.setAttribute('aria-label', needsRecipe ? `Edit nutrition for ${line.name} in the linked recipe (new tab)`
+               : `Edit ${line.name} in the ingredient library (new tab)`);
+            action.href = needsRecipe ? `editrecipe.php?recipeid=${existing.recipe}#nutrition`
+               : `editingredient.php?ingredientid=${existing.id}&estimate=1`;
             action.target = '_blank';
             action.rel = 'noopener';
             action.addEventListener('click', () => opened.add(existing.id));
@@ -948,6 +954,14 @@
       function importedMeasure(line) {
          const amount = clean(line.amount);
          const unit = clean(line.unit);
+         // Keep unsupported source quantities and directions such as "to taste" unknown.
+         if (!amount && !unit && /^(?:\(?\s*(?:page|p\.?)\s*\d+\s*\)?)?$/i.test(clean(line.comment))) {
+            const name = resolveIngredientName(clean(line.name));
+            if (ingredientsByName.get(name?.toLowerCase())?.recipe > 0 && unitIds.has('count')) {
+               return {amount: '1', unit: 'count', unitId: unitIds.get('count'), number: 1,
+                  measured: true, assumed: true, comment: [clean(line.comment), 'Assumed full batch'].filter(Boolean).join(' — ')};
+            }
+         }
          const unitId = unitIds.get(unit.toLowerCase());
          const number = ingredientAmount(amount);
          const measured = Number.isFinite(number) && number > 0 && unitId !== undefined;

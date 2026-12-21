@@ -247,7 +247,7 @@ function pdf_save_result(PDO $dbh, array $draft, array $imagePaths): array
    $recipeId = (int) $dbh->lastInsertId();
    // Ingredient matching may already have replaced line names and attached
    // USDA nutrition; save_recipe_lines applies nutrition to new lines only.
-   save_recipe_lines($dbh, $recipeId, pdf_save_rows($draft, pdf_save_unit_map($dbh)));
+   save_recipe_lines($dbh, $recipeId, pdf_save_rows($draft, pdf_save_unit_map($dbh)), true);
    pdf_save_photos($dbh, $recipeId, $imagePaths);
    return ['new', $category[2], $recipeId];
 }

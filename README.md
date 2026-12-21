@@ -135,7 +135,11 @@ To add ingredients without comparing the other fields, switch to **Ingredients
 only**. **Whole recipe** fills empty fields and can replace instructions when
 you explicitly choose that option.
 
-Where the source gives no quantity, mark the amount unknown or fill it in.
+For a linked recipe, **1 count** means one full batch (all its servings).
+Use **1/2 count** for half a batch, or enter a specific weight or volume.
+When an import names a linked recipe without a quantity, it defaults to one
+batch and notes the assumption. Explicit measurements take precedence.
+For other missing quantities, mark the amount unknown or fill it in.
 The existing schema stores an unknown measurement as zero with the count unit;
 the editor shows it as unknown, and ingredient-based nutrition remains
 incomplete. An ordinary measured ingredient still requires a positive amount.

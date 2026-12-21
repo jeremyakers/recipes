@@ -193,6 +193,9 @@ ui_start($title, 'ingredients', 'ingredient.css');
                       </div>
                    <?php } ?>
                 </dl>
+                <?php if ($profile) { ?>
+                   <p class="muted">1 count = 1 full batch (<?= h($linkedRecipe['servings']) ?> servings). Estimated batch weight: <?= h(round($profile['serving_size'] * $linkedRecipe['servings'], 1)) ?> g, based on calories and energy density.</p>
+                <?php } ?>
                 <?php if ($cupGrams) { ?>
                    <p class="muted">Estimated weight per cup: <?= h(round($cupGrams, 1)) ?> g (<?= h(round($cupGrams / 28.349523125, 2)) ?> oz). Based on the recipe’s yield, calories and energy density.</p>
                 <?php } ?>

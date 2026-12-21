@@ -13,10 +13,20 @@ function linked_profile(array $recipe): ?array
        && (int)$match[1] === (int)$recipe['servings']) {
       $volume = usda_cup_measure($match[2])[0] ?? null;
    }
-   $profile = array_intersect_key($recipe, array_flip(['calories','carbs','fat','protein','fiber']));
+   $profile = array_intersect_key($recipe, array_flip(['servings','calories','carbs','fat','protein','fiber']));
    $profile['serving_size'] = $recipe['calories'] / $recipe['energy_density'];
    $profile['cups_per_serving'] = $volume;
    return $profile;
+}
+
+function linked_portions(array $profile, array $line, float $scale): ?float
+{
+   $amount = $line['amount'] * $scale;
+   if ($line['sname'] === 'count' && $amount > 0)
+      return $amount * $profile['servings'];
+   if ($profile['cups_per_serving'] && $line['in_cup'] > 0)
+      return $amount / $line['in_cup'] / $profile['cups_per_serving'];
+   return null;
 }
 
 function linked_profiles(PDO $db): array

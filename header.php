@@ -390,8 +390,8 @@ function db_fetch_array($result)
          if ($recipe) {
             $profiles ??= linked_profiles($dbh);
             $profile = $profiles[$recipe] ?? null;
-            if ($profile && $profile['cups_per_serving'] && $row['in_cup'] > 0) {
-               $portions = $amount * $portion_mult / $row['in_cup'] / $profile['cups_per_serving'];
+            $portions = $profile ? linked_portions($profile, $row, $portion_mult) : null;
+            if ($portions !== null) {
                $mass = $profile['serving_size'] * $portions;
                $total_oz += $mass / 28.3495231;
                $total_calories += $profile['calories'] * $portions;
@@ -408,6 +408,8 @@ function db_fetch_array($result)
                   4 => round($profile['calories'] / $profile['serving_size'], 2),
                   default => '—',
                };
+               if ($row['sname'] === 'count')
+                  $sname = (float)$amount === 1.0 ? 'batch' : 'batches';
                echo "<tr><td>$amount $sname <a href=\"showrecipe.php?recipeid=$recipe\">$iname</a> (linked recipe)$edittext<td>$statistic$commenttext";
                continue;
             }

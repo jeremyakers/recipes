@@ -120,7 +120,7 @@ function recipe_line_nutrition($nutrition, $line)
 }
 
 // The caller checks for stale edits inside the transaction and commits or rolls back.
-function save_recipe_lines($dbh, $recipeid, $rows)
+function save_recipe_lines($dbh, $recipeid, $rows, bool $import = false)
 {
    $lines = recipe_line_rows($rows);
    $current = $dbh->prepare('SELECT ingredient FROM recipe_ingredients WHERE recipe = ?');
@@ -197,5 +197,7 @@ function save_recipe_lines($dbh, $recipeid, $rows)
    foreach ($assignments as $id => $assignment) {
       (isset($existing[$id]) ? $update : $insert)->execute($assignment);
    }
+   if ($import)
+      recipe_assume_full_batches($dbh, null, (int)$recipeid);
    recipe_links($dbh, (int)$recipeid);
 }

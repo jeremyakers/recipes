@@ -121,6 +121,7 @@ function pdf_test_seed(PDO $dbh): void
       VALUES (?, ?, 8, 4.25, 1, 0, 14, 100, 0, 11, 0, 0, 244)');
    $ingredient->execute([1, 'butter']);
    $ingredient->execute([2, 'salt']);
+   $dbh->exec("INSERT INTO ingredients (id, name, recipe) VALUES (3, 'Berry Pie', 3)");
    $recipe = $dbh->prepare('INSERT INTO recipes (id, name, `time`, category, servings, calories,
       energy_density, carbs, fat, protein, fiber, instructions, import_pending)
       VALUES (?, ?, 30, ?, 4, 120, 2, 20, 8, 6, 2, ?, 0)');
@@ -235,6 +236,7 @@ try {
             'nutrition' => ['calories' => 5, 'ounces_cup' => 3.2, 'serving_size' => '', 'protein' => '0.2']],
          ['name' => 'salt', 'amount' => '', 'unit' => '', 'comment' => 'to taste'],
          ['name' => 'flour', 'amount' => '2', 'unit' => '', 'comment' => ''],
+         ['name' => 'Berry Pie', 'amount' => '', 'unit' => '', 'comment' => '(page 3)'],
       ],
    ];
    pdf_save_item($dbh, PDF_TEST_JOB, 2, [3, 4], $draft, [$jpeg1, $jpeg2]);
@@ -259,7 +261,7 @@ try {
    pdf_test_expect($recipe['instructions'] === '<p>Bake.</p>alert(1)<b>Brush with butter</b>',
       'case 1: instructions were not stored as safe HTML.');
    $lines = pdf_test_lines($dbh, $recipeId);
-   pdf_test_expect(count($lines) === 4, 'case 1: expected four ingredient lines.');
+   pdf_test_expect(count($lines) === 5, 'case 1: expected five ingredient lines.');
    pdf_test_expect((float) $lines['butter']['amount'] === 2.0 && (int) $lines['butter']['unit'] === 4
       && $lines['butter']['comment'] === 'melted', 'case 1: the butter line was not saved as measured.');
    pdf_test_expect((float) $lines['butter']['serving_size'] === 14.0 && (float) $lines['butter']['calories'] === 100.0,
@@ -274,6 +276,9 @@ try {
       && $lines['salt']['comment'] === 'to taste', 'case 1: an unmeasured line must store as unmeasured.');
    pdf_test_expect((float) $lines['flour']['amount'] === 0.0 && (int) $lines['flour']['unit'] === 7
       && $lines['flour']['comment'] === '2', 'case 1: an amount without a supported unit must keep the quantity in the comment.');
+   pdf_test_expect((float) $lines['Berry Pie']['amount'] === 1.0 && (int) $lines['Berry Pie']['unit'] === 7
+      && $lines['Berry Pie']['comment'] === '(page 3) — Assumed full batch',
+      'case 1: a linked recipe with no source measure must default to one full batch.');
    $photos = $dbh->prepare('SELECT mime, caption, is_public, image FROM recipe_photos WHERE recipe = ?');
    $photos->execute([$recipeId]);
    $stored = $photos->fetchAll();
@@ -285,9 +290,12 @@ try {
       pdf_test_expect($photo['mime'] === 'image/jpeg' && (int) $photo['is_public'] === 0 && $photo['caption'] === '',
          'case 1: scanned page photos must stay private and uncaptioned.');
    $payload = json_decode((string) $item['payload'], true);
-   pdf_test_expect(is_array($payload) && count($payload['lines']) === 4, 'case 1: the draft payload was not stored.');
+   pdf_test_expect(is_array($payload) && count($payload['lines']) === 5, 'case 1: the draft payload was not stored.');
    pdf_test_expect($payload['lines'][0]['unit'] === 'tbs' && $payload['lines'][2]['unit'] === '',
       'case 1: the payload must keep the extracted unit names, not database ids.');
+   pdf_test_expect($payload['lines'][4]['amount'] === '' && $payload['lines'][4]['unit'] === ''
+      && $payload['lines'][4]['comment'] === '(page 3)',
+      'case 1: the raw source payload must not gain an inferred measure or note.');
    pdf_test_expect($payload['lines'][1]['handwritten'] === '1/2', 'case 1: the handwritten note was lost from the payload.');
    pdf_test_expect($payload['lines'][0]['nutrition']['calories'] === '999'
       && $payload['lines'][1]['nutrition']['calories'] === 5, 'case 1: line nutrition was lost from the payload.');
@@ -426,6 +434,37 @@ try {
       'case 16: a finished row was reprocessed.');
    pdf_test_expect(pdf_test_count($dbh, 'SELECT COUNT(*) FROM recipes') === 8,
       'case 16: reprocessing a finished row saved another recipe.');
+
+   // 17. A later automatic link defaults eligible parent lines, without
+   //     changing explicit source amounts, nonlinked rows, or a manual unknown
+   //     saved after the ingredient was already linked.
+   pdf_test_seed($dbh);
+   $dbh->exec("INSERT INTO ingredients (id, name) VALUES (4, 'Zesty Bread'), (5, 'Unlinked')");
+   $line = $dbh->prepare('INSERT INTO recipe_ingredients (recipe, ingredient, amount, unit, comment, pos)
+      VALUES (?, ?, ?, ?, ?, 0)');
+   $line->execute([2, 4, 0, 7, 'page 88']);
+   $line->execute([5, 4, 0, 7, '2']);
+   $line->execute([6, 5, 0, 7, '']);
+   $dbh->beginTransaction();
+   save_recipe_lines($dbh, 8, [['name' => 'Berry Pie', 'amount' => '', 'unit' => '',
+      'comment' => '', 'unmeasured' => '1']]);
+   $dbh->commit();
+   $manual = pdf_test_lines($dbh, 8);
+   pdf_test_expect((float) $manual['Berry Pie']['amount'] === 0.0 && $manual['Berry Pie']['comment'] === '',
+      'case 17: an ordinary save must preserve a manual unknown amount on an already-linked ingredient.');
+   $dbh->beginTransaction();
+   recipe_links($dbh, 7);
+   $dbh->commit();
+   $linked = pdf_test_lines($dbh, 2);
+   pdf_test_expect((float) $linked['Zesty Bread']['amount'] === 1.0 && (int) $linked['Zesty Bread']['unit'] === 7
+      && $linked['Zesty Bread']['comment'] === 'page 88 — Assumed full batch',
+      'case 17: creating a later link must default an eligible unknown amount to one full batch.');
+   $explicit = pdf_test_lines($dbh, 5);
+   pdf_test_expect((float) $explicit['Zesty Bread']['amount'] === 0.0 && $explicit['Zesty Bread']['comment'] === '2',
+      'case 17: a later link must preserve an unsupported explicit source amount.');
+   $unlinked = pdf_test_lines($dbh, 6);
+   pdf_test_expect((float) $unlinked['Unlinked']['amount'] === 0.0 && $unlinked['Unlinked']['comment'] === '',
+      'case 17: an unlinked ingredient must remain unknown.');
 
    echo "pdf_save_item checks passed\n";
 } finally {
