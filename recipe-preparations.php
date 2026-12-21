@@ -64,6 +64,10 @@ function preparation_catalog(array $queries, array $ids = []): array
          if (!$form || $form === 'raw') $searches[$i] = $base;
       }
       if (!$form || in_array($form, ['cooked','uncooked','raw','baked','boiled','roasted','steamed'], true)) continue;
+      // The generic chopped apple portion falls outside the variety-heavy
+      // shortlist. Include it without replacing peeled or named varieties.
+      if (preg_match('/^apples?$/i', $base) && in_array($form, ['chopped','finely chopped','coarsely chopped','diced','minced'], true))
+         $base = 'apples raw with skin';
       $forms[$i] = [$form, count($searches), $scallions];
       $searches[] = $base;
    }

@@ -79,10 +79,13 @@ function preparation_weight(array $rawFood, string $prep, ?bool &$conflicting = 
             if ($label === '')
                continue;
          }
-         // USDA sometimes reports a single cup weight for either pieces or slices.
-         $combined = in_array(strtolower(preg_replace('~\s+~', ' ', $label)),
-            ['pieces or slices', 'slices or pieces'], true);
-         if (preparation_form($label) !== $prep && !($combined && in_array($prep, ['pieces', 'sliced'], true)))
+         // USDA sometimes reports a single weight for two alternative cuts.
+         $cuts = match (strtolower(preg_replace('~\s+~', ' ', $label))) {
+            'pieces or slices', 'slices or pieces' => ['pieces', 'sliced'],
+            'quartered or chopped', 'chopped or quartered' => ['chopped'],
+            default => [preparation_form($label)],
+         };
+         if (!in_array($prep, $cuts, true))
             continue 2;
          $matched = true;
       }

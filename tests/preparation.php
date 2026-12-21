@@ -99,6 +99,10 @@ $cuts = ['description' => 'Carrots, raw', 'foodPortions' => [
    ['gramWeight' => 120, 'amount' => 1, 'modifier' => 'cup, sliced'],
    ['gramWeight' => 160, 'amount' => 1, 'modifier' => 'cup, whole'],
 ]];
+$apple = ['foodPortions'=>[['amount'=>1, 'modifier'=>'cup, quartered or chopped', 'gramWeight'=>125]]];
+expect_preparation(125 / 28.349523125, preparation_weight($apple, 'chopped'), 'combined apple portion');
+expect_preparation('chopped', prepared_food($apple, 'finely chopped')['cup_estimate'], 'apple estimate source');
+expect_preparation(null, preparation_weight($apple, 'sliced'), 'apple slices have a different weight');
 $minced = prepared_food($cuts, 'minced');
 expect_preparation(90 / 28.349523125, $minced['prepared_ounces'], 'minced prefers finely chopped');
 expect_preparation('finely chopped', $minced['cup_estimate'], 'estimated raw food records only its source cut');
