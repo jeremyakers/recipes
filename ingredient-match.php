@@ -106,7 +106,7 @@ function ingredient_match_qwen(string $endpoint, array $body): array
          CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Accept: application/json'],
          CURLOPT_RETURNTRANSFER => true,
          CURLOPT_FOLLOWLOCATION => false,
-         CURLOPT_TIMEOUT => 150,
+         CURLOPT_TIMEOUT => RECIPE_QWEN_TIMEOUT_SECONDS,
       ]);
       $response = $configured ? @curl_exec($curl) : false;
       $status = curl_getinfo($curl, CURLINFO_HTTP_CODE);

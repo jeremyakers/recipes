@@ -1,5 +1,8 @@
 <?php
 
+// Includes time waiting for space on the shared local model.
+const RECIPE_QWEN_TIMEOUT_SECONDS = 30 * 60;
+
 const RECIPE_EXTRACT_FIELDS = [
    'name', 'category', 'servings', 'time', 'instructions',
    'calories', 'carbs', 'fat', 'protein', 'fiber', 'ed',
@@ -84,7 +87,7 @@ PROMPT;
          CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Accept: application/json'],
          CURLOPT_RETURNTRANSFER => true,
          CURLOPT_FOLLOWLOCATION => false,
-         CURLOPT_TIMEOUT => 150,
+         CURLOPT_TIMEOUT => RECIPE_QWEN_TIMEOUT_SECONDS,
       ]);
       $response = $configured ? @curl_exec($curl) : false;
       $status = curl_getinfo($curl, CURLINFO_HTTP_CODE);

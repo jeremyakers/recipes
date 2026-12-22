@@ -47,6 +47,8 @@ writes. If no credentials are configured, the two accounts remain separate.
 From home, choose **Import PDF**. Keep the browser open until the file has
 uploaded. Then you can close the browser and return to **Recent imports**.
 The worker reads pages locally with Poppler and the configured Qwen model.
+Each Qwen request, including page detection, recipe extraction and ingredient
+matching, can wait up to 30 minutes including time in the model queue.
 It groups consecutive pages by title and checks for existing recipes before
 creating anything. New recipes have public text like other recipes; only
 upload recipes you intend to publish. Source page pictures are home-only.
