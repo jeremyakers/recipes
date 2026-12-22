@@ -235,8 +235,11 @@
             const unit = units[ingredient.unit];
             if (!name || typeof unit !== 'string') continue;
             const unitPattern = unit ? unit + ' ' : '';
+            // Extraction can put a qualifier in the note instead of the name.
+            const qualifier = ingredient.comment?.split(' — ')[0]?.trim();
+            const prefix = qualifier && !qualifier.startsWith('Range:') ? `(?:${literal(qualifier)} )?` : '';
             const match = line.text.match(new RegExp(
-               `^(${number})( to | ?[-–—] ?)(${number}) ${unitPattern}${literal(name)}(?=$|[,;]| \\p{N}| and | then )`, 'iu'));
+               `^(${number})( to | ?[-–—] ?)(${number}) ${unitPattern}${prefix}${literal(name)}(?=$|[,;]| \\p{N}| and | then )`, 'iu'));
             if (!match || value(match[1]) !== min || value(match[3]) === max) continue;
             const replacement = asciiFractions[match[3].at(-1)] ? max.replace(/(\d+\/\d+)$/, f => fractions[f] || f) : max;
             const start = match[1].length + match[2].length;

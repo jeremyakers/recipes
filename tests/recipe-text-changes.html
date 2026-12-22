@@ -60,6 +60,8 @@
       const ingredientBold = editor.querySelector('b');
       const ingredientPhoto = editor.querySelector('[data-recipe-photo]');
       const glyphRange = suggestIngredients('Stir.', [lemon]);
+      equal(suggestIngredients('Stir.', [{...lemon, name:'lemon juice',
+         comment:'freshly squeezed — Range: 1/4 to 1/3 cup'}]).length, 1);
       equal(glyphRange.length, 1);
       equal(glyphRange[0].before.slice(glyphRange[0].beforeStart, glyphRange[0].beforeEnd), '½');
       equal(glyphRange[0].after.slice(glyphRange[0].afterStart, glyphRange[0].afterEnd), '⅓');
