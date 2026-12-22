@@ -1,0 +1,88 @@
+/* Bulk PDF import (pdf-import.php): progress bars and status pills. */
+
+.pdf-progress {
+   height: 10px;
+   margin: 8px 0 6px;
+   border: 1px solid var(--line);
+   border-radius: 999px;
+   background: var(--sage);
+   overflow: hidden;
+}
+
+.pdf-progress-bar {
+   width: 0;
+   height: 100%;
+   border-radius: 999px;
+   background: var(--green);
+   transition: width .5s ease;
+}
+
+.pdf-progress[data-indeterminate] .pdf-progress-bar {
+   width: 38%;
+   transition: none;
+   animation: pdf-indeterminate 1.4s ease-in-out infinite alternate;
+}
+
+@keyframes pdf-indeterminate {
+   from { margin-left: -5%; }
+   to { margin-left: 67%; }
+}
+
+.pdf-status {
+   display: inline-block;
+   padding: 3px 12px;
+   border: 1px solid var(--line);
+   border-radius: 999px;
+   background: white;
+   color: var(--muted);
+   font-size: .82rem;
+   font-weight: 650;
+   white-space: nowrap;
+}
+
+.pdf-status-done, .pdf-status-uploading, .pdf-item-new, .pdf-item-reviewed {
+   color: var(--green);
+   background: var(--sage);
+   border-color: transparent;
+}
+
+.pdf-status-running, .pdf-item-uncertain {
+   color: var(--green);
+   border-color: var(--green);
+}
+
+.pdf-status-failed {
+   color: var(--danger);
+   background: #fff4ef;
+   border-color: #edc0b8;
+}
+
+.pdf-item-existing { color: var(--muted); }
+
+#pdf-upload-status:not(:empty) { margin-bottom: 12px; }
+#pdf-results tr.progress-reviewed {
+   background: var(--sage);
+}
+#pdf-results .pdf-item-reviewed { background: var(--green); color: white; }
+#pdf-results tr:is(.progress-saved, .progress-saved_new) { background: #fff6df; }
+#pdf-results :is(.pdf-item-saved,.pdf-item-saved_new) { background: #ffe6ac; color: #664009; }
+#pdf-results tr:target {
+   outline: 2px solid var(--green);
+   outline-offset: -2px;
+   scroll-margin-top: 24px;
+}
+#pdf-results td:last-child { min-width: 11rem; }
+#pdf-results td:last-child form { margin-top: 6px; }
+@media (max-width:650px) {
+   #pdf-results tr[id] { padding-inline: 10px; }
+   #pdf-results td:last-child { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+   #pdf-results td:last-child form { margin: 0; }
+}
+@media (max-width: 650px) {
+   #pdf-results thead, #pdf-jobs thead { display: none; }
+   #pdf-results tr, #pdf-jobs tr { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 14px 0; border-top: 1px solid var(--line); }
+   #pdf-results td, #pdf-jobs td { padding: 0; border: 0; overflow-wrap: anywhere; }
+   #pdf-results td:first-child, #pdf-jobs td:first-child { width: 100%; font-weight: 600; }
+   #pdf-results td:nth-child(2)::before { content: "Pages: "; }
+   #pdf-results a, #pdf-jobs a { display: inline-flex; align-items: center; min-height: 44px; }
+}

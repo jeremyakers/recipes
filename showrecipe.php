@@ -2,7 +2,7 @@
    require_once __DIR__ . '/recipe-photos.php';
 
    $recipe = filter_var($_GET['recipeid'] ?? null, FILTER_VALIDATE_INT, array('options' => array('min_range' => 1)));
-   $query = 'SELECT recipes.id, category category_id, categories.name category_name, recipes.name recipe_name, "time", servings, calories, energy_density, carbs, fat, protein, fiber, instructions FROM recipes INNER JOIN categories ON recipes.category = categories.id WHERE recipes.id = ?';
+   $query = 'SELECT recipes.id, recipes.import_pending, category category_id, categories.name category_name, recipes.name recipe_name, "time", servings, calories, energy_density, carbs, fat, protein, fiber, instructions FROM recipes INNER JOIN categories ON recipes.category = categories.id WHERE recipes.id = ?';
    $result = $recipe === false ? false : dbquery($query, $dbh, array($recipe));
    if(!$result || !($row = db_fetch_array($result)))
    {
@@ -30,6 +30,9 @@
    ui_start($row['recipe_name'], 'recipes', 'browse.css');
 ?>
 <a class="browse-link" href="index.php">Back to recipes</a>
+<?php if ($row['import_pending']) { ?>
+   <p class="notice">Imported from PDF · Not yet reviewed. Check quantities and nutrition against the original.</p>
+<?php } ?>
 <div class="page-heading">
    <div>
       <h1><?= h($row['recipe_name']) ?></h1>

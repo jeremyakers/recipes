@@ -9,11 +9,12 @@ function recipe_photo_id($id): bool
    return is_string($id) && preg_match('/\A[0-9a-f]{32}\z/', $id) === 1;
 }
 
-function recipe_photo_rows($dbh, $recipeid, $home): array
+function recipe_photo_rows($dbh, $recipeid, $home, $forEditor = false): array
 {
    if (!$recipeid)
       return [];
-   $sql = 'SELECT id, caption, is_public FROM recipe_photos WHERE recipe = ?';
+   $sql = 'SELECT id, caption, is_public' . ($forEditor ? ', SHA2(image, 256) AS digest' : '')
+      . ' FROM recipe_photos WHERE recipe = ?';
    if (!$home)
       $sql .= ' AND is_public = 1';
    return dbquery($sql . ' ORDER BY id', $dbh, [$recipeid])->fetchAll();
@@ -140,11 +141,11 @@ function clear_recipe_photo_draft(): void
       unset($_SESSION['recipe_photo_drafts'][$token]);
 }
 
-function recipe_photo_editor_row($id, $caption, $public, $remove, $new, $url, $bytes = 0, $error = ''): void
+function recipe_photo_editor_row($id, $caption, $public, $remove, $new, $url, $bytes = 0, $error = '', $digest = ''): void
 {
    $name = 'recipe_photos[' . h($id) . ']';
    ?>
-   <li class="recipe-photo-row" data-photo-id="<?= h($id) ?>" data-photo-bytes="<?= h($bytes) ?>">
+   <li class="recipe-photo-row" data-photo-id="<?= h($id) ?>" data-photo-bytes="<?= h($bytes) ?>" data-photo-digest="<?= h($digest) ?>">
       <img class="recipe-photo-thumbnail" <?= $url ? 'src="' . h($url) . '"' : 'hidden' ?> alt="">
       <div class="recipe-photo-fields">
          <?php if ($new): ?><input type="hidden" name="<?= $name ?>[new]" value="1"><?php endif ?>
@@ -178,12 +179,12 @@ function render_recipe_photos($recipeid): void
       <p id="recipe-photo-status" role="status"><?= h($error) ?></p>
       <ul id="recipe-photo-list" class="recipe-photo-list">
          <?php
-         foreach (recipe_photo_rows($dbh, $recipeid, true) as $photo) {
+         foreach (recipe_photo_rows($dbh, $recipeid, true, true) as $photo) {
             $id = $photo['id'];
             $row = $draft[$id] ?? null;
             recipe_photo_editor_row($id, $row['caption'] ?? $photo['caption'],
                $row === null ? $photo['is_public'] : ($row['public'] ?? '') === '1',
-               ($row['remove'] ?? '') === '1', false, 'recipe-photo.php?id=' . $id);
+               ($row['remove'] ?? '') === '1', false, 'recipe-photo.php?id=' . $id, digest: $photo['digest']);
          }
          foreach ($draft as $id => $row) {
             if (($row['new'] ?? '') !== '1' || ($row['remove'] ?? '') === '1')
@@ -191,7 +192,7 @@ function render_recipe_photos($recipeid): void
             $photo = $uploads[$id] ?? null;
             recipe_photo_editor_row($id, $row['caption'], ($row['public'] ?? '') === '1',
                false, true, $photo ? 'recipe-photo.php?id=' . $id . '&draft=' . $token : '',
-               $photo ? strlen($photo['image']) : 0, $errors[$id] ?? '');
+               $photo ? strlen($photo['image']) : 0, $errors[$id] ?? '', $photo ? hash('sha256', $photo['image']) : '');
          }
          ?>
       </ul>

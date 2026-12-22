@@ -48,7 +48,62 @@ if ($recipeid === false || ($recipeid && !$stored)) {
    exit;
 }
 
+// Scanned-PDF context. A proposal scanned into a new recipe stays in Needs
+// review until the cook explicitly confirms it on a successful save; the save
+// transaction below applies that confirmation.
+$importPending = false;
+$pdfItem = null;
+$pdfReturn = null;
+$pdfNotice = '';
+$pdfItemId = filter_var($_GET['pdf_item'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+$pdfAuto = ($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST';
+if ($recipeid || $pdfItemId !== false) {
+   try {
+      if ($recipeid) {
+         $pending = $dbh->prepare('SELECT import_pending FROM recipes WHERE id = ?');
+         $pending->execute([$recipeid]);
+         $importPending = (int) ($pending->fetch()['import_pending'] ?? 0) === 1;
+      }
+      if ($pdfItemId !== false) {
+         $found = $dbh->prepare('SELECT id, job, recipe, status FROM pdf_items WHERE id = ?');
+         $found->execute([$pdfItemId]);
+         $row = $found->fetch();
+         // A proposal belongs to the recipe it links to; while the scan was
+         // uncertain it links to no recipe and fills a new draft here. A
+         // reviewed proposal is never offered as a draft again.
+         $matchesRecipe = $row && $recipeid && (int) $row['recipe'] === $recipeid
+            && in_array($row['status'], ['existing', 'saved', 'uncertain'], true);
+         $matchesDraft = $row && !$recipeid && $row['recipe'] === null && $row['status'] === 'uncertain';
+         $pdfItem = $matchesRecipe || $matchesDraft ? $row : null;
+         if ($pdfItem || ($row && $recipeid && (int) $row['recipe'] === $recipeid))
+            $pdfReturn = $row;
+         if (!$pdfItem)
+            $pdfNotice = $row && $row['status'] === 'reviewed'
+               ? 'This scanned recipe was already marked reviewed.'
+               : 'This scanned recipe proposal could not be found. Open it again from the scan results.';
+      }
+      // Navigation is separate from loading a proposal. On older bookmarks
+      // and pre-update save redirects, recover the last import for this recipe.
+      if ($recipeid && !$pdfReturn) {
+            $return = $dbh->prepare('SELECT id, job, status FROM pdf_items WHERE recipe = ?
+            ORDER BY (id = ?) DESC, id DESC LIMIT 1');
+         $return->execute([$recipeid, (int) ($_GET['pdf_return'] ?? 0)]);
+         $pdfReturn = $return->fetch();
+      }
+   } catch (PDOException $exception) {
+      // The scan tables may not be migrated yet; keep the editor working without them.
+      $importPending = false;
+      $pdfItem = null;
+      if ($pdfItemId !== false)
+         $pdfNotice = 'This scanned recipe could not be loaded. Please try again later.';
+   }
+}
+
 $editorUrl = 'editrecipe.php' . ($recipeid ? '?recipeid=' . $recipeid : '');
+if ($pdfItem)
+   $editorUrl .= ($recipeid ? '&' : '?') . 'pdf_item=' . (int) $pdfItem['id'];
+elseif ($pdfReturn)
+   $editorUrl .= '&pdf_return=' . (int) $pdfReturn['id'];
 if (isset($_POST['save'])) {
    $params = [];
    foreach ($recipeFields as $field => $label) {
@@ -103,10 +158,38 @@ if (isset($_POST['save'])) {
          if ($editingLines)
             save_recipe_lines($dbh, $savedId, $draftRows);
          save_recipe_photos($dbh, $savedId);
+         if ($recipeid) {
+            if (($_POST['pdf_reviewed'] ?? '') === '1') {
+               // An explicit Mark reviewed confirms the cook checked the scanned
+               // recipe; an ordinary save leaves it in Needs review.
+               $dbh->prepare('UPDATE recipes SET import_pending = 0 WHERE id = ? AND import_pending = 1')
+                  ->execute([$recipeid]);
+               if ($pdfReturn && ($pdfItem || isset($_GET['pdf_return']))) {
+                  $dbh->prepare("UPDATE pdf_items SET status = 'reviewed' WHERE id = ? AND recipe = ?")
+                     ->execute([$pdfReturn['id'], $recipeid]);
+               }
+               $dbh->prepare("UPDATE pdf_items SET status = 'reviewed' WHERE recipe = ? AND status IN ('new','saved_new')")
+                  ->execute([$recipeid]);
+            } elseif ($pdfReturn && ($pdfItem || isset($_GET['pdf_return']) || $importPending)) {
+               $dbh->prepare("UPDATE pdf_items SET status = CASE WHEN status='new' THEN 'saved_new' ELSE 'saved' END
+                  WHERE id=? AND recipe=? AND status IN ('new','existing','uncertain')")
+                  ->execute([$pdfReturn['id'], $recipeid]);
+            }
+         } elseif ($pdfItem) {
+            // An uncertain scan filled a new draft: link the item to the saved
+            // recipe, and leave it pending for review unless the cook confirmed it.
+            $status = ($_POST['pdf_reviewed'] ?? '') === '1' ? 'reviewed' : 'saved_new';
+            $dbh->prepare('UPDATE pdf_items SET recipe = ?, status = ? WHERE id = ? AND recipe IS NULL AND status = ?')
+               ->execute([$savedId, $status, $pdfItemId, $pdfItem['status']]);
+            if ($status === 'saved_new')
+               $dbh->prepare('UPDATE recipes SET import_pending = 1 WHERE id = ? AND import_pending = 0')
+                  ->execute([$savedId]);
+         }
          $dbh->commit();
          clear_recipe_photo_draft();
          $_SESSION['recipe_editor_saved'] = $savedId;
-         header('Location: editrecipe.php?recipeid=' . $savedId, true, 303);
+         $back = $pdfReturn ? '&pdf_return=' . (int) $pdfReturn['id'] : '';
+         header('Location: editrecipe.php?recipeid=' . $savedId . $back, true, 303);
          exit;
       } catch (InvalidArgumentException $exception) {
          if ($dbh->inTransaction())
@@ -155,36 +238,58 @@ if ($recipeid && !$editingLines) {
 }
 $unitData = dbquery('SELECT id, sname, multiplier, in_cup FROM units ORDER BY id', $dbh)->fetchAll();
 $units = array_column($unitData, 'sname', 'id');
-$ingredientData = dbquery('SELECT name, "size", units, recipe, serving_size, calories, carbs, fat, protein, fiber, ounces_cup FROM ingredients ORDER BY name, id', $dbh)->fetchAll();
+$ingredientData = estimate_ingredients($dbh);
 $ingredientNames = array_column($ingredientData, 'name');
-$ingredientNamesFolded = array_map('strtolower', $ingredientNames);
+$ingredientsByName = [];
+foreach ($ingredientData as $ingredient)
+   $ingredientsByName[strtolower($ingredient['name'])] ??= $ingredient;
 $scrollToIngredients = ($_POST['scrollto'] ?? $_GET['scrollto'] ?? '') === 'ingredient';
 $usdaAvailable = usda_available();
 $importAvailable = (bool) recipe_import_endpoint();
 $matchingAvailable = $importAvailable && usda_catalog_available();
 $reviewImport = $recipeid && ($_GET['review'] ?? '') === '1';
 
-function editor_ingredient_row($index, $row, $units, $nutritionFields, $ingredientNamesFolded, $usdaAvailable)
+function editor_ingredient_row($index, $row, $units, $nutritionFields, $ingredientsByName, $usdaAvailable)
 {
    $row = is_array($row) ? $row : [];
    $prefix = "lines[$index]";
    $value = static fn($key) => is_scalar($row[$key] ?? null) ? (string) $row[$key] : '';
    $nutrition = is_array($row['nutrition'] ?? null) ? $row['nutrition'] : [];
    $name = trim($value('name'));
-   $new = $name !== '' && !in_array(strtolower($name), $ingredientNamesFolded, true);
+   $existing = $ingredientsByName[strtolower($name)] ?? null;
+   $new = $name !== '' && !$existing;
+   $blank = $existing && (int) $existing['recipe'] === 0
+      && is_numeric($existing['serving_size']) && (float) $existing['serving_size'] <= 0;
+   foreach (['calories', 'carbs', 'fat', 'protein', 'fiber'] as $field)
+      $blank = $blank && is_numeric($existing[$field]) && (float) $existing[$field] === 0.0;
+   $complete = $blank && $value('complete_existing') === (string) $existing['id'];
+   $showNutrition = $new || $complete;
    $unit = $value('unit');
+   $cupEstimate = $showNutrition ? ($nutrition['cup_estimate'] ?? '') : ($existing['cup_estimate'] ?? '');
+   $cupEstimate = is_scalar($cupEstimate) ? trim((string) $cupEstimate) : '';
+   $cupOunces = $complete && (float) ($existing['ounces_cup'] ?? 0) > 0 ? $existing['ounces_cup']
+      : ($showNutrition ? ($nutrition['ounces_cup'] ?? '') : ($existing['ounces_cup'] ?? ''));
+   $cupEstimateNote = $cupEstimate !== '' && is_numeric($cupOunces) && (float) $cupOunces > 0
+      ? 'Estimated ' . round((float) $cupOunces * 28.349523125, 2) . ' g/cup from ' . $cupEstimate : '';
    $summary = array_filter([
       $name === '' ? '' : ($new ? 'New' : 'Existing'),
+      $complete ? 'library update pending' : ($blank ? 'nutrition missing' : ''),
       $new && array_filter($nutrition, static fn($field) => is_scalar($field) && (string) $field !== '') ? 'nutrition entered' : '',
+      $cupEstimateNote,
       $value('unmeasured') === '1' ? 'amount unknown' : '',
       trim($value('comment')) !== '' ? 'note added' : '',
    ]);
    ?>
    <div class="ingredient-row" data-ingredient-row data-usda-editor>
       <div class="ingredient-row-fields">
-         <label class="field">Ingredient
-             <input name="<?= $prefix ?>[name]" value="<?= h($value('name')) ?>" list="ingredient-options" autocomplete="off" data-ingredient-name data-usda-name>
-         </label>
+         <div class="field">
+            <div class="actions">
+               <label for="ingredient-name-<?= h($index) ?>" data-ingredient-name-label>Ingredient</label>
+               <a<?php if ($existing) { ?> href="editingredient.php?ingredientid=<?= h($existing['id']) ?>&amp;estimate=1" aria-label="Edit <?= h($name) ?> in the ingredient library (new tab)"<?php } ?> data-edit-ingredient target="_blank" rel="noopener"<?= $existing ? '' : ' hidden' ?>>Edit ↗</a>
+               <a<?php if ($existing && (int) $existing['recipe'] > 0) { ?> href="showrecipe.php?recipeid=<?= h($existing['recipe']) ?>" aria-label="View recipe for <?= h($name) ?> (new tab)"<?php } ?> data-view-recipe target="_blank" rel="noopener"<?= $existing && (int) $existing['recipe'] > 0 ? '' : ' hidden' ?>>View recipe ↗</a>
+            </div>
+            <input id="ingredient-name-<?= h($index) ?>" name="<?= $prefix ?>[name]" value="<?= h($value('name')) ?>" list="ingredient-options" autocomplete="off" data-ingredient-name data-usda-name>
+         </div>
          <label class="field">Amount
              <input name="<?= $prefix ?>[amount]" value="<?= h($value('amount')) ?>" placeholder="1/2" data-ingredient-amount>
          </label>
@@ -200,7 +305,7 @@ function editor_ingredient_row($index, $row, $units, $nutritionFields, $ingredie
             </select>
          </label>
        </div>
-       <details class="ingredient-details">
+       <details class="ingredient-details"<?= $complete ? ' open' : '' ?>>
           <summary>Details <span class="muted" data-ingredient-summary><?= h($summary ? '— ' . implode(' · ', $summary) : '') ?></span></summary>
           <div class="ingredient-extra-fields">
              <label class="field">Note (optional)
@@ -213,14 +318,22 @@ function editor_ingredient_row($index, $row, $units, $nutritionFields, $ingredie
              <button type="button" class="button" data-remove-ingredient hidden>Remove</button>
           </div>
           <p class="new-ingredient-note" data-new-ingredient><?= $name === '' ? '' : ($new ? 'New ingredient — saving this recipe will add it to your ingredient library.' : 'Existing ingredient — already in your ingredient library.') ?></p>
-          <fieldset class="ingredient-nutrition" data-new-nutrition<?= $new ? '' : ' hidden disabled' ?>>
-              <legend>Nutrition per serving for this new ingredient (optional)</legend>
-              <p class="muted">Use the nutrition label per serving. Blank nutrients are saved as zero. For volume or count, include the weight per cup or item.</p>
+          <div data-complete-existing-option<?= $blank ? '' : ' hidden' ?>>
+             <label class="ingredient-complete-existing">
+                <input type="checkbox" name="<?= $prefix ?>[complete_existing]" value="<?= $blank ? h($existing['id']) : '' ?>" data-complete-existing aria-describedby="complete-existing-help-<?= $index ?>"<?= $blank ? '' : ' disabled' ?><?= $complete ? ' checked' : '' ?>>
+                Add nutrition to the existing library entry
+             </label>
+             <p class="muted" id="complete-existing-help-<?= $index ?>">This updates the shared ingredient when you save, including for other recipes that use it. Enter a positive serving size and at least one nutrient, or clear the checkbox to leave the library entry unchanged.</p>
+          </div>
+          <fieldset class="ingredient-nutrition" data-new-nutrition<?= $showNutrition ? '' : ' hidden disabled' ?>>
+              <legend>Nutrition per serving</legend>
+              <p class="muted">Use the nutrition label per serving. Enter 0 for a nutrient the label lists as zero. Any nutrients left blank are saved as zero. For volume or count, include the weight per cup or item if it is missing.</p>
               <?php if ($usdaAvailable) { ?><div class="usda-lookup" data-usda></div><?php } ?>
+              <input type="hidden" name="<?= $prefix ?>[nutrition][cup_estimate]" value="<?= h($cupEstimate) ?>" data-cup-estimate>
               <div class="grid">
                  <?php foreach ($nutritionFields as $field => $label) { ?>
-                    <label class="field"><?= h($label) ?>
-                       <input name="<?= $prefix ?>[nutrition][<?= h($field) ?>]" value="<?= h(is_scalar($nutrition[$field] ?? null) ? $nutrition[$field] : '') ?>" inputmode="decimal" data-ingredient-nutrient="<?= h($field) ?>">
+                    <label class="field"><?php if ($field === 'size') { ?><span data-item-weight-label><?= h($label) ?></span><?php } else { echo h($label); } ?>
+                       <input name="<?= $prefix ?>[nutrition][<?= h($field) ?>]" value="<?= h($showNutrition && is_scalar($nutrition[$field] ?? null) ? $nutrition[$field] : '') ?>" inputmode="decimal" data-ingredient-nutrient="<?= h($field) ?>">
                     </label>
                  <?php } ?>
               </div>
@@ -238,6 +351,9 @@ ui_start($title, 'recipes', 'recipe-editor.css');
    <div class="page-heading">
       <h1><?= h($title) ?></h1>
       <div class="actions">
+         <?php if ($pdfReturn) { ?>
+            <a class="button primary" href="pdf-import.php?job=<?= h($pdfReturn['job']) ?>#item-<?= (int) $pdfReturn['id'] ?>">Back to PDF import</a>
+         <?php } ?>
          <a href="#nutrition" class="button">Jump to nutrition</a>
          <a href="index.php" class="button">Back to recipes</a>
          <?php if ($recipeid) { ?>
@@ -246,7 +362,13 @@ ui_start($title, 'recipes', 'recipe-editor.css');
       </div>
    </div>
    <?php if ($saved) { ?>
-      <p class="notice" role="status">Recipe saved. <a href="editrecipe.php">Add another recipe</a></p>
+      <p class="notice" role="status">Recipe saved. <?php if (!$pdfReturn) { ?><a href="editrecipe.php">Add another recipe</a><?php } ?></p>
+   <?php } ?>
+   <?php if ($importPending) { ?>
+      <p class="notice" role="status">Imported from PDF. Check the ingredients, directions and nutrition against the scanned pages below.</p>
+   <?php } ?>
+   <?php if ($pdfNotice !== '') { ?>
+      <p class="notice" role="status"><?= h($pdfNotice) ?></p>
    <?php } ?>
    <?php if ($error !== '') { ?>
       <p class="error" role="alert"><?= h($error) ?><?php if ($incompletePost || ($status === 409 && isset($_POST['save']))) { ?>
@@ -254,7 +376,7 @@ ui_start($title, 'recipes', 'recipe-editor.css');
       <?php } ?></p>
    <?php } ?>
    <?php if ($importAvailable) { ?>
-      <details class="panel" id="import"<?= $reviewImport || ($_GET['import'] ?? '') === '1' ? ' open' : '' ?> data-has-recipe="<?= $recipeid ? '1' : '0' ?>" data-upload-limit="<?= (int) ini_get('max_file_uploads') ?>">
+      <details class="panel" id="import"<?= $reviewImport || ($_GET['import'] ?? '') === '1' ? ' open' : '' ?> data-has-recipe="<?= $recipeid ? '1' : '0' ?>" data-upload-limit="<?= (int) ini_get('max_file_uploads') ?>"<?= $pdfItem && $pdfAuto ? ' data-pdf-item="' . (int) $pdfItem['id'] . '"' : '' ?>>
          <summary>Import from text or photo</summary>
          <noscript><p>Enable JavaScript to import. You can still enter your recipe below.</p></noscript>
          <div id="recipe-import-controls" hidden>
@@ -370,7 +492,7 @@ ui_start($title, 'recipes', 'recipe-editor.css');
              <p id="ingredient-match-status" role="status"></p>
              <section id="ingredient-match-review" aria-labelledby="ingredient-match-heading" hidden>
                 <h3 id="ingredient-match-heading" tabindex="-1">Ingredient matches</h3>
-                <p>Open a match to review details or apply it on its own. This updates your draft only.</p>
+                <p>Apply matches individually or together. For blank library entries, applying selects a shared update. <strong>Save recipe</strong> updates those ingredients for every recipe that uses them. Uncheck the update in Details to opt out.</p>
                 <button type="button" class="button" id="ingredient-match-apply-all">Apply all confident matches</button>
                 <ol id="ingredient-match-results"></ol>
              </section>
@@ -382,11 +504,11 @@ ui_start($title, 'recipes', 'recipe-editor.css');
          </datalist>
          <div id="ingredient-rows">
             <?php foreach (array_values($draftRows ?: [[]]) as $index => $row) {
-                editor_ingredient_row($index, $row, $units, $ingredientNutrition, $ingredientNamesFolded, $usdaAvailable);
+                 editor_ingredient_row($index, $row, $units, $ingredientNutrition, $ingredientsByName, $usdaAvailable);
             } ?>
          </div>
          <template id="ingredient-row-template">
-             <?php editor_ingredient_row('__index__', [], $units, $ingredientNutrition, $ingredientNamesFolded, $usdaAvailable); ?>
+              <?php editor_ingredient_row('__index__', [], $units, $ingredientNutrition, $ingredientsByName, $usdaAvailable); ?>
          </template>
          <p id="ingredient-empty" class="muted" hidden>No ingredients in this draft.</p>
           <button type="button" class="button" id="add-ingredient" hidden>Add ingredient</button>
@@ -413,6 +535,12 @@ ui_start($title, 'recipes', 'recipe-editor.css');
                   <?php } ?>
                </dl>
                <p class="muted" id="draft-estimate-status"></p>
+               <div id="estimate-photos" hidden>
+                  <strong>Check the source photos</strong>
+                  <p class="muted">Tap a photo to open it full-size in a new tab.</p>
+                  <div class="actions"></div>
+               </div>
+               <ul id="estimate-issues" hidden></ul>
                <button type="button" class="button" id="use-draft-estimates" aria-describedby="estimate-copy-help" disabled>Use estimates</button>
             </div>
          </div>
@@ -433,11 +561,23 @@ ui_start($title, 'recipes', 'recipe-editor.css');
          <div id="instructions-editor" role="textbox" aria-label="Instructions" aria-multiline="true" contenteditable="true" hidden><?= recipe_instructions($recipe['instructions'] ?? '') ?></div>
       </section>
 
-      <?php render_recipe_photos($recipeid); ?>
+       <?php render_recipe_photos($recipeid); ?>
 
-      <?php if (!$incompletePost) { ?><input type="hidden" name="lines_complete" value="1"><?php } ?>
+       <section class="error ingredient-save-warning" id="ingredient-save-warning" aria-labelledby="ingredient-save-warning-heading" hidden>
+          <h2 id="ingredient-save-warning-heading" tabindex="-1" aria-describedby="ingredient-save-warning-help">Some ingredients need more information</h2>
+          <p id="ingredient-save-warning-help">Choose an ingredient below to edit it. If you save without these details, new ingredients will still be added to the library and nutrition estimates may be incomplete.</p>
+          <ul id="ingredient-save-issues"></ul>
+          <div class="actions">
+             <?php if ($matchingAvailable) { ?><button type="button" id="ingredient-save-match">Match all ingredients</button><?php } ?>
+             <button type="button" id="ingredient-save-anyway"<?= $incompletePost ? ' disabled' : '' ?>>Save anyway</button>
+          </div>
+       </section>
+       <?php if (!$incompletePost) { ?><input type="hidden" name="lines_complete" value="1"><?php } ?>
       <div class="actions save-recipe">
          <button type="submit" class="button primary"<?= $incompletePost ? ' disabled' : '' ?>>Save recipe</button>
+         <?php if ($importPending || $pdfItem || ($pdfReturn && $pdfReturn['status'] === 'saved' && isset($_GET['pdf_return']))) { ?>
+            <label id="pdf-review-confirm"><input type="checkbox" id="pdf-review-mark" name="pdf_reviewed" value="1"<?= ($_POST['pdf_reviewed'] ?? '') === '1' ? ' checked' : '' ?>> Mark reviewed</label>
+         <?php } ?>
          <a href="#ingredients">Ingredients</a>
          <a href="#nutrition">Nutrition</a>
       </div>
@@ -446,7 +586,7 @@ ui_start($title, 'recipes', 'recipe-editor.css');
    <?php if ($recipeid) { ?>
       <section class="panel" id="saved-ingredient-totals" aria-labelledby="saved-nutrition-heading">
          <h2 id="saved-nutrition-heading">Calculated nutrition per serving</h2>
-         <p class="muted">Based on saved ingredients and servings, not unsaved changes.</p>
+         <p class="muted">Based on saved ingredients and servings. For linked recipes with a stated serving volume, weight is estimated from calories and energy density.</p>
          <details>
             <summary>Saved ingredient costs and total weight</summary>
             <div class="table-wrap"><table>
@@ -509,8 +649,8 @@ ui_start($title, 'recipes', 'recipe-editor.css');
 <script src="recipe-text-changes.js?v=<?= filemtime(__DIR__ . '/recipe-text-changes.js') ?>" defer></script>
 <script src="recipe-review.js?v=<?= filemtime(__DIR__ . '/recipe-review.js') ?>" defer></script>
 <?php } ?>
-<?php if ($matchingAvailable) { ?><script src="recipe-matches.js" defer></script><?php } ?>
+<?php if ($matchingAvailable) { ?><script src="recipe-matches.js?v=<?= filemtime(__DIR__ . '/recipe-matches.js') ?>" defer></script><?php } ?>
 <script src="recipe-editor.js?v=<?= filemtime(__DIR__ . '/recipe-editor.js') ?>" defer></script>
-<script src="recipe-photos.js" defer></script>
-<?php if ($usdaAvailable) { ?><script src="usda.js" defer></script><?php } ?>
+<script src="recipe-photos.js?v=<?= filemtime(__DIR__ . '/recipe-photos.js') ?>" defer></script>
+<?php if ($usdaAvailable) { ?><script src="usda.js?v=<?= filemtime(__DIR__ . '/usda.js') ?>" defer></script><?php } ?>
 <?php ui_end(); ?>

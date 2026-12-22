@@ -33,6 +33,24 @@ function usda_search_results(array $data): ?array
    return $results;
 }
 
+// Use the same conversions as Copy nutrition. A serving in mL alone is
+// not a weight, and an explicit zero is different from a missing nutrient.
+function usda_coverage(array $raw): string
+{
+   $details = usda_food_details($raw);
+   if (!$details) return 'Details unavailable';
+   $grams = $details['ounces_cup'] * 28.349523125;
+   $weight = $grams > 0 ? round($grams, 2) . ' g/cup' : 'No cup weight';
+   if ($grams > 0 && !empty($details['cup_estimate']))
+      $weight = "Estimated $weight from {$details['cup_estimate']}";
+   $available = 0;
+   foreach (['calories', 'carbs', 'fat', 'protein', 'fiber'] as $key)
+      if ($details[$key] !== null && ($details['assumed_zero'] ?? '') !== $key) ++$available;
+   $nutrition = $available === 5 ? 'Full nutrition' : "$available/5 nutrients";
+   if (!$details['serving_size']) $nutrition = 'No usable nutrition';
+   return "$weight · $nutrition";
+}
+
 function usda_extract_nutrients(array $food): array
 {
    $values = ['calories' => null, 'carbs' => null, 'fat' => null, 'protein' => null, 'fiber' => null];
@@ -167,7 +185,19 @@ function usda_food_details(array $food): ?array
    }
    unset($value);
 
-   return ['description' => $food['description'], 'serving_size' => $serving] + $nutrients + [
-      'ounces_cup' => $gramsPerCup !== null ? $gramsPerCup / 28.349523125 : null,
+   // Keep coverage based on what USDA actually reported, even when the
+   // draft can use an estimated zero for a single missing gram value.
+   $missing = array_keys($nutrients, null, true);
+   if (count($missing) === 1 && $missing[0] !== 'calories') {
+      $nutrients['assumed_zero'] = $missing[0];
+      $nutrients[$missing[0]] = 0.0;
+   }
+   $details = ['description' => $food['description'], 'serving_size' => $serving] + $nutrients + [
+      'ounces_cup' => array_key_exists('prepared_ounces', $food) ? $food['prepared_ounces']
+         : ($gramsPerCup !== null ? $gramsPerCup / 28.349523125 : null),
    ];
+   if (isset($food['prepared_ounces'], $food['cup_estimate'])
+       && is_string($food['cup_estimate']) && $food['cup_estimate'] !== '')
+      $details['cup_estimate'] = $food['cup_estimate'];
+   return $details;
 }

@@ -1,0 +1,29 @@
+#repair-status:empty { margin: 0; }
+
+.repair-list {
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 0;
+}
+.repair-list > li {
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+  overflow-wrap: anywhere;
+}
+.repair-list > li:last-child { padding-bottom: 0; }
+.repair-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-size: 1rem;
+  cursor: pointer;
+}
+.repair-choice input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+.repair-list p { margin: 4px 0; }
+.repair-values { padding-inline-start: 1.5em; }

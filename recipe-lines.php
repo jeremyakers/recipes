@@ -1,4 +1,10 @@
 <?php
+require_once __DIR__ . '/recipe-links.php';
+
+// The legacy library stores missing values as zero. A positive serving size
+// or any recorded nutrient means this is not a blank import.
+const EMPTY_INGREDIENT_SQL = 'recipe = 0 AND serving_size <= 0 AND calories = 0
+   AND carbs = 0 AND fat = 0 AND protein = 0 AND fiber = 0';
 
 function recipe_lines($dbh, $recipeid)
 {
@@ -36,6 +42,16 @@ function recipe_line_amount($value, $line)
    return $amount;
 }
 
+// Optional source cut for a cup conversion (for example, "chopped"). Bad
+// metadata is ignored rather than making an otherwise usable line unsavable.
+function recipe_line_cup_estimate($value): string
+{
+   if (!is_string($value))
+      return '';
+   $value = trim($value);
+   return preg_match('/^[a-z ]{1,32}$/D', $value) === 1 ? $value : '';
+}
+
 function recipe_line_rows($rows)
 {
    if (!is_array($rows)) {
@@ -54,6 +70,7 @@ function recipe_line_rows($rows)
       $unit = $row['unit'] ?? '';
       $comment = $row['comment'] ?? '';
       $nutrition = $row['nutrition'] ?? [];
+      $complete = $row['complete_existing'] ?? null;
       if (!is_string($name) || !is_string($comment)
           || !(is_string($amount) || is_int($amount) || is_float($amount))) {
          throw new InvalidArgumentException("Ingredient line $line is invalid.");
@@ -63,7 +80,7 @@ function recipe_line_rows($rows)
       $amount = trim((string) $amount);
       // A blank editor row may already have a unit selected.
       if ($name === '' && $amount === '' && trim($comment) === ''
-          && is_array($nutrition) && !array_filter($nutrition, static function ($value) {
+          && is_array($nutrition) && !array_filter(array_diff_key($nutrition, ['cup_estimate'=>true]), static function ($value) {
              return $value !== null && (!is_string($value) || trim($value) !== '');
           })) {
          continue;
@@ -74,7 +91,7 @@ function recipe_line_rows($rows)
       if (($row['unmeasured'] ?? '') === '1' && $amount === '' && $unit === '') {
          $lines[$line] = [
             'name' => $name, 'amount' => 0, 'unit' => null, 'comment' => $comment,
-            'nutrition' => $nutrition,
+            'nutrition' => $nutrition, 'complete_existing' => $complete,
          ];
          continue;
       }
@@ -87,7 +104,7 @@ function recipe_line_rows($rows)
       }
       $lines[$line] = [
          'name' => $name, 'amount' => $amount, 'unit' => $unit, 'comment' => $comment,
-         'nutrition' => $nutrition,
+         'nutrition' => $nutrition, 'complete_existing' => $complete,
       ];
    }
    return $lines;
@@ -109,11 +126,12 @@ function recipe_line_nutrition($nutrition, $line)
       }
       $values[] = $value === '' ? 0 : $value;
    }
+   $values[] = $values[7] > 0 ? recipe_line_cup_estimate($nutrition['cup_estimate'] ?? null) : '';
    return $values;
 }
 
 // The caller checks for stale edits inside the transaction and commits or rolls back.
-function save_recipe_lines($dbh, $recipeid, $rows)
+function save_recipe_lines($dbh, $recipeid, $rows, bool $import = false)
 {
    $lines = recipe_line_rows($rows);
    $current = $dbh->prepare('SELECT ingredient FROM recipe_ingredients WHERE recipe = ?');
@@ -141,13 +159,35 @@ function save_recipe_lines($dbh, $recipeid, $rows)
 
    $findIngredient = $dbh->prepare('SELECT id FROM ingredients WHERE name = ? ORDER BY id LIMIT 1');
    $createIngredient = $dbh->prepare('INSERT INTO ingredients (name, cost, units, recipe, `size`,
-      serving_size, calories, carbs, fat, protein, fiber, ounces_cup)
-      VALUES (?, 0, 1, 0, ?, ?, ?, ?, ?, ?, ?, ?)');
+      serving_size, calories, carbs, fat, protein, fiber, ounces_cup, cup_estimate)
+      VALUES (?, 0, 1, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
    $assignments = [];
    foreach ($lines as $line => $row) {
       $findIngredient->execute([$row['name']]);
       $ingredient = $findIngredient->fetch(PDO::FETCH_ASSOC);
-      if ($ingredient) {
+      if ($row['complete_existing'] !== null) {
+         $id = filter_var($row['complete_existing'], FILTER_VALIDATE_INT);
+         if (!$ingredient || !$id || $id !== (int) $ingredient['id'])
+            throw new InvalidArgumentException("Ingredient line $line: the library entry changed. Check the name before applying nutrition.");
+         $nutrition = $row['nutrition'];
+         $values = recipe_line_nutrition($nutrition, $line);
+         $entered = false;
+         foreach (['calories', 'carbs', 'fat', 'protein', 'fiber'] as $key)
+            $entered = $entered || trim((string) ($nutrition[$key] ?? '')) !== '';
+         if ($values[1] <= 0 || !$entered)
+            throw new InvalidArgumentException("Ingredient line $line: enter a serving weight and nutrition, or uncheck the library update.");
+         // Never overwrite another editor's work, or an existing conversion or estimate.
+         $update = $dbh->prepare('UPDATE ingredients SET `size` = IF(`size` > 0, `size`, ?),
+            serving_size = ?, calories = ?, carbs = ?, fat = ?, protein = ?, fiber = ?,
+            cup_estimate = IF(ounces_cup > 0, cup_estimate, ?),
+            ounces_cup = IF(ounces_cup > 0, ounces_cup, ?)
+            WHERE id = ? AND name = ? AND ' . EMPTY_INGREDIENT_SQL);
+         // Check the old weight before assigning it, so a manual weight stays unflagged.
+         [$values[7], $values[8]] = [$values[8], $values[7]];
+         $update->execute([...$values, $id, $row['name']]);
+         if (!$update->rowCount())
+            throw new InvalidArgumentException("Ingredient line $line: nutrition has already changed. Nothing was overwritten. Reload to use the latest values.");
+      } elseif ($ingredient) {
          $id = $ingredient['id'];
       } else {
          $createIngredient->execute([$row['name'], ...recipe_line_nutrition($row['nutrition'], $line)]);
@@ -171,4 +211,7 @@ function save_recipe_lines($dbh, $recipeid, $rows)
    foreach ($assignments as $id => $assignment) {
       (isset($existing[$id]) ? $update : $insert)->execute($assignment);
    }
+   if ($import)
+      recipe_assume_full_batches($dbh, null, (int)$recipeid);
+   recipe_links($dbh, (int)$recipeid);
 }

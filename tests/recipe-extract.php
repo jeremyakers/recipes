@@ -27,19 +27,36 @@ $draft = [
    'name' => 'Carrot Soup', 'category' => 'Soups', 'servings' => '', 'time' => '25',
    'instructions' => 'Simmer for 25 minutes.', 'calories' => '', 'carbs' => '', 'fat' => '',
    'protein' => '', 'fiber' => '', 'ed' => '',
-   'lines' => [['name' => 'Carrots', 'amount' => '1 1/2', 'unit' => 'cups', 'comment' => 'chopped', 'handwritten' => '']],
+   'lines' => [['name' => 'Carrots', 'amount' => '1 1/2', 'unit' => 'cups', 'comment' => 'chopped',
+      'handwritten' => '', 'preparation' => 'chopped']],
 ];
 $categories = ['', 'Soups'];
+$pepper = ['name' => 'Black pepper', 'amount' => '', 'unit' => '', 'comment' => 'Pinch freshly ground'];
+$sample = $draft;
+$sample['lines'] = [$pepper];
+$line = recipe_extract_result(extraction_reply($sample), $categories)['lines'][0];
+expect_extraction('1/16', $line['amount'], 'one pinch');
+expect_extraction('tsp', $line['unit'], 'pinch unit');
+expect_extraction(true, str_contains($line['comment'], 'estimate') && str_contains($line['comment'], 'freshly ground'), 'estimate and preparation');
+expect_extraction($line, recipe_estimate_pinch($line), 'reopening an estimated PDF draft');
+foreach (['to taste', 'a generous pinch', 'pinch the edges closed', 'a pinch or two'] as $note) {
+   $input = ['comment' => $note] + $pepper;
+   expect_extraction($input, recipe_estimate_pinch($input), 'ambiguous or non-measure');
+}
+$explicit = ['amount' => '1/8', 'unit' => 'tsp'] + $pepper;
+expect_extraction($explicit, recipe_estimate_pinch($explicit), 'explicit measure wins');
+expect_extraction('1/8', recipe_estimate_pinch(['comment' => '2 pinches'] + $pepper)['amount'], 'two pinches');
 expect_extraction($draft, recipe_extract_result(extraction_reply($draft), $categories), 'draft shape and fraction');
 $blank = array_map(static fn($value) => is_array($value) ? [] : '', $draft);
 expect_extraction($blank, recipe_extract_result(extraction_reply($blank), $categories), 'blank draft');
 
 $marginAnnotation = array_replace($draft, ['lines' => [['name' => 'Flour', 'amount' => '1 1/4', 'unit' => 'cups',
-   'comment' => '', 'handwritten' => '3 1/3']]]);
+   'comment' => '', 'handwritten' => '3 1/3', 'preparation' => '']]]);
 expect_extraction($marginAnnotation, recipe_extract_result(extraction_reply($marginAnnotation), $categories),
    'handwritten margin annotation kept separate from printed amount');
 $handwrittenCard = $draft;
-$handwrittenCard['lines'] = [['name' => 'Flour', 'amount' => '3 1/3', 'unit' => 'cups', 'comment' => '', 'handwritten' => '']];
+$handwrittenCard['lines'] = [['name' => 'Flour', 'amount' => '3 1/3', 'unit' => 'cups', 'comment' => '',
+   'handwritten' => '', 'preparation' => '']];
 expect_extraction($handwrittenCard, recipe_extract_result(extraction_reply($handwrittenCard), $categories),
    'entirely handwritten recipe keeps its amounts as usual');
 $badUnit = $draft;
@@ -50,6 +67,22 @@ $missingHandwritten = $draft;
 unset($missingHandwritten['lines'][0]['handwritten']);
 expect_extraction($draft, recipe_extract_result(extraction_reply($missingHandwritten), $categories),
    'a missing annotation does not discard an otherwise valid recipe');
+$platterDraft = $draft;
+$platterDraft['lines'] = [['name' => 'white mushrooms', 'amount' => '1', 'unit' => 'cups',
+   'comment' => 'small, trimmed', 'handwritten' => '1/2', 'preparation' => 'whole']];
+$paddedPreparation = $platterDraft;
+$paddedPreparation['lines'][0]['preparation'] = ' whole ';
+expect_extraction($platterDraft, recipe_extract_result(extraction_reply($paddedPreparation), $categories),
+   'preparation is trimmed without changing name, comment or amounts');
+$legacyDraft = $draft;
+unset($legacyDraft['lines'][0]['preparation']);
+$unknownPreparation = $draft;
+$unknownPreparation['lines'][0]['preparation'] = '';
+$malformedPreparation = $draft;
+$malformedPreparation['lines'][0]['preparation'] = ['chopped'];
+foreach ([$legacyDraft, $unknownPreparation, $malformedPreparation] as $replyDraft)
+   expect_extraction($unknownPreparation, recipe_extract_result(extraction_reply($replyDraft), $categories),
+      'unknown, missing or non-string preparation stays empty without replacing the comment');
 $badLines = $draft;
 $badLines['lines'] = (object) [];
 foreach (['private response body', '{"choices":{}}', extraction_reply($draft, 'length'),
@@ -175,8 +208,10 @@ echo 'Public recipe 7: ' . implode(', ', $actualNames) . "; no quantities or uni
 $notes = extract_recipe($endpoint, "Oat Porridge\nServes 2\n1 1/2 cups rolled oats\n"
    . "Stir the oats and cook for 10 minutes.\nWhole batch: 450 calories, 8 g fat.\n"
    . 'Per serving: 6 g protein.', [], ['Rolled Oats'], []);
+$oatLine = $notes['lines'][0] ?? [];
+unset($oatLine['preparation']);
 expect_extraction(['name' => 'Rolled Oats', 'amount' => '1 1/2', 'unit' => 'cups', 'comment' => '', 'handwritten' => ''],
-   $notes['lines'][0] ?? null, 'fraction and equivalent catalog name');
+   $oatLine, 'fraction and equivalent catalog name');
 expect_extraction('6', $notes['protein'], 'per-serving protein');
 expect_extraction('', $notes['calories'], 'whole-batch calories not copied or calculated');
 expect_extraction('', $notes['fat'], 'whole-batch fat not copied or calculated');

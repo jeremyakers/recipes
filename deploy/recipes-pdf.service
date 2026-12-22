@@ -1,0 +1,11 @@
+[Unit]
+Description=Process queued recipe book PDFs
+
+[Service]
+Type=oneshot
+User=www-data
+ExecStart=/usr/bin/php /var/www/html/recipes/pdf-worker.php
+TimeoutStartSec=infinity
+UMask=0007
+PrivateTmp=true
+NoNewPrivileges=true

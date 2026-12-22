@@ -101,13 +101,58 @@
       });
    }
 
+   const sourcePhotos = document.getElementById('estimate-photos');
+   const imports = document.getElementById('recipe-import-attachments');
+   function openPhoto(image, label) {
+      const link = document.createElement('a');
+      link.href = image.src;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.setAttribute('aria-label', `Open ${label} full-size in a new tab`);
+      return link;
+   }
+
+   function refreshPhotos() {
+      const gallery = sourcePhotos.querySelector('.actions');
+      const seen = new Set();
+      gallery.replaceChildren();
+      const add = (image, key, label) => {
+         if (!image || seen.has(key)) return;
+         seen.add(key);
+         const link = openPhoto(image, label);
+         const thumbnail = image.cloneNode();
+         thumbnail.className = 'recipe-photo-thumbnail';
+         link.append(thumbnail);
+         gallery.append(link);
+      };
+      for (const row of rows.values()) {
+         const image = row.querySelector('img[src]');
+         if (!image) continue;
+         const label = row.querySelector('[data-photo-caption]').value || `photo ${gallery.childElementCount + 1}`;
+         if (!image.closest('a')) {
+            const link = openPhoto(image, label);
+            image.replaceWith(link);
+            link.append(image);
+         }
+         if (!row.querySelector('[data-photo-remove]').checked)
+            add(image, row.dataset.photoDigest || image.src, label);
+      }
+      for (const image of imports?.querySelectorAll('img') || []) {
+         if (!image.dataset.attached)
+            add(image, image.dataset.photoDigest || image.src, image.alt);
+      }
+      sourcePhotos.hidden = !gallery.childElementCount;
+   }
    rows.forEach(updateRow);
+   refreshPhotos();
+   if (imports) new MutationObserver(refreshPhotos).observe(imports, {childList: true});
    list.addEventListener('click', function (event) {
       const button = event.target.closest('[data-photo-insert]');
       if (button) insert(button.closest('[data-photo-id]').dataset.photoId);
    });
    list.addEventListener('input', function (event) {
       if (event.target.matches('[data-photo-caption], [data-photo-remove]')) updateRow(event.target.closest('[data-photo-id]'));
+      if (event.target.matches('[data-photo-remove]')) refreshPhotos();
    });
 
    const removing = id => rows.get(id)?.querySelector('[data-photo-remove]').checked;
@@ -134,6 +179,7 @@
       if (original) imported.set(original, id);
       list.append(row);
       updateRow(row);
+      refreshPhotos();
    }
 
    async function resizePhoto(file) {
@@ -192,6 +238,8 @@
       if (!file) return;
       try {
          attach(file, file);
+         event.detail.preview.dataset.attached = '1';
+         refreshPhotos();
          status.textContent = 'Import image added to Photos. It will be saved as home only unless you check Public.';
       } catch (error) {
          status.textContent = error.message;
@@ -209,6 +257,7 @@
       rows.delete(id);
       files.delete(id);
       imported.delete(file);
+      refreshPhotos();
       status.textContent = 'Import image removed from Photos.';
    });
 

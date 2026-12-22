@@ -18,6 +18,7 @@ if ($json)
    ob_end_clean();
 
 require_once __DIR__ . '/usda.php';
+require_once __DIR__ . '/recipe-preparations.php';
 
 $query = $_GET['query'] ?? '';
 $fdcId = $_GET['fdc_id'] ?? '';
@@ -38,6 +39,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
          if ($fdcId !== '') {
             $id = (int) $fdcId;
             $entry = usda_catalog([], [$id])['foods'][$id] ?? null;
+            if ($entry && is_string($query)) $entry = prepared_food($entry, preparation_split($query)[1]);
             if ($entry && ($food = usda_food_details($entry)))
                $response = ['food' => $food + ['fdcId' => $id], 'source' => 'local'];
             else {
@@ -45,7 +47,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
                $response = ['error' => 'This food is not in the current USDA release. Search again.'];
             }
          } else {
-            $response = ['foods' => usda_catalog([trim($query)])['results'][0], 'source' => 'local'];
+            $response = ['foods' => preparation_catalog([trim($query)])['results'][0], 'source' => 'local'];
          }
       } catch (RuntimeException $e) {
          $status = 503;
@@ -91,18 +93,22 @@ ui_start('USDA FoodData Central Lookup', 'ingredients');
    <p><?= h($response['error']) ?></p>
 <?php elseif (isset($response['food'])): ?>
    <h2><?= h($response['food']['description']) ?></h2>
+   <?php if (!empty($response['food']['cup_estimate'])): ?>
+      <p>Estimated <?= round($response['food']['ounces_cup'] * 28.349523125, 2) ?> g/cup from <?= h($response['food']['cup_estimate']) ?>.</p>
+   <?php endif ?>
    <dl>
       <?php foreach (['serving_size' => 'Serving size (g)', 'calories' => 'Calories (kcal)', 'carbs' => 'Carbs (g)',
          'fat' => 'Fat (g)', 'protein' => 'Protein (g)', 'fiber' => 'Fiber (g)', 'ounces_cup' => 'Weight per cup (oz)'] as $field => $label): ?>
          <dt><?= h($label) ?></dt>
-         <dd><?= h($response['food'][$field] ?? 'Not available') ?></dd>
+         <dd><?= h($response['food'][$field] ?? 'Not available') ?><?= ($response['food']['assumed_zero'] ?? '') === $field ? ' (assumed)' : '' ?></dd>
       <?php endforeach ?>
    </dl>
 <?php elseif (isset($response['foods'])): ?>
    <?php if ($response['foods']): ?>
       <ul>
          <?php foreach ($response['foods'] as $item): ?>
-            <li><a href="?fdc_id=<?= h($item['fdcId']) ?>"><?= h($item['description']) ?></a>
+            <li><?= h($item['coverage'] ?? 'Details not checked') ?> —
+               <a href="?fdc_id=<?= h($item['fdcId']) ?>&amp;query=<?= rawurlencode($query) ?>"><?= h($item['description']) ?></a>
                <?php if (isset($item['brandOwner'])): ?> (<?= h($item['brandOwner']) ?>)<?php endif ?>
             </li>
          <?php endforeach ?>

@@ -1,6 +1,7 @@
 <?php
 require __DIR__.'/header.php';
 require_editor();
+require_once __DIR__ . '/recipe-lines.php';
 
 $ingredientid = (int) ($_POST['ingredientid'] ?? $_GET['ingredientid'] ?? 0);
 $returnrecipe = (int) ($_GET['returnrecipe'] ?? $_POST['returnrecipe'] ?? 0);
@@ -17,20 +18,27 @@ $unit = $weight = 2;
 $volume = 6;
 $saved = $deleted = false;
 $errors = [];
+$nutritionLabels = ['serving_size' => 'Serving size (g)', 'calories' => 'Calories (kcal)', 'carbs' => 'Carbs (g)',
+   'fat' => 'Fat (g)', 'protein' => 'Protein (g)', 'fiber' => 'Fiber (g)'];
 
 if(isset($_POST['save']))
 {
+   $previousLink = $ingredientid ? (int) dbquery('SELECT recipe FROM ingredients WHERE id = ?', $dbh, [$ingredientid])->fetchColumn() : 0;
+   $linkedSave = $previousLink || (int) ($_POST['recipe'] ?? 0);
    $unit = (int) ($_POST['unit'] ?? 2);
    $weight = (int) ($_POST['weight_select'] ?? 2);
    $volume = (int) ($_POST['volume_select'] ?? 6);
    foreach(array_keys($defaults) as $field)
    {
-      $value = $_POST[$field] ?? '';
+      $value = $_POST[$field] ?? ($field === 'recipe' ? (string)$previousLink : '');
+      if ($linkedSave && isset($nutritionLabels[$field])) $value = '';
       $ingredient[$field] = is_string($value) ? $value : '';
       if($field !== 'name' && ($value !== '' && !is_numeric($value)))
          $errors['numbers'] = 'Package, conversion and nutrition values must be numbers.';
    }
    $name = trim($ingredient['name']);
+   $ingredient['cup_estimate'] = (float)$ingredient['ounces_cup'] > 0
+      ? recipe_line_cup_estimate($_POST['cup_estimate'] ?? '') : '';
    if($name === '')
       $errors['name'] = 'Enter an ingredient name.';
 
@@ -40,7 +48,7 @@ if(isset($_POST['save']))
       $data['name'] = $name;
       foreach($data as $field => $value)
       {
-         if($value === '')
+         if($value === '' && $field !== 'cup_estimate')
             $data[$field] = $field === 'units' ? 1 : 0;
       }
       if((float) $data['size'] != 0)
@@ -56,11 +64,18 @@ if(isset($_POST['save']))
       $params = array_values($data);
       if($ingredientid)
       {
-         $sql = 'UPDATE ingredients SET name = ?, "size" = ?, cost = ?, units = ?, recipe = ?, serving_size = ?, calories = ?, carbs = ?, fat = ?, protein = ?, fiber = ?, ounces_cup = ? WHERE id = ?';
-         $params[] = $ingredientid;
+         // Do not overwrite the ingredient's original label when linking,
+         // editing package details, or unlinking a recipe.
+         if ($linkedSave) {
+            $data = array_diff_key($data, $nutritionLabels);
+            if (!isset($_POST['ounces_cup'])) unset($data['ounces_cup'], $data['cup_estimate']);
+         }
+         $assignments = array_map(static fn($field) => "`$field` = ?", array_keys($data));
+         $sql = 'UPDATE ingredients SET ' . implode(', ', $assignments) . ' WHERE id = ? AND recipe = ?';
+         $params = [...array_values($data), $ingredientid, $previousLink];
       }
       else
-         $sql = 'INSERT INTO ingredients (name, "size", cost, units, recipe, serving_size, calories, carbs, fat, protein, fiber, ounces_cup) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)';
+         $sql = 'INSERT INTO ingredients (name, "size", cost, units, recipe, serving_size, calories, carbs, fat, protein, fiber, ounces_cup, cup_estimate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)';
       try {
          $result = $dbh->prepare($sql);
          $result->execute($params);
@@ -112,7 +127,7 @@ $saveFailed = isset($_POST['save']) && !$saved;
 $missing = false;
 if($ingredientid && !$deleted && !$saveFailed)
 {
-   $result = dbquery('SELECT name, "size", cost, recipe, serving_size, calories, carbs, fat, protein, fiber, units, ounces_cup FROM ingredients WHERE id = ?', $dbh, [$ingredientid]);
+   $result = dbquery('SELECT name, "size", cost, recipe, serving_size, calories, carbs, fat, protein, fiber, units, ounces_cup, cup_estimate FROM ingredients WHERE id = ?', $dbh, [$ingredientid]);
    $ingredient = db_fetch_array($result);
    if(!$ingredient)
    {
@@ -131,7 +146,11 @@ if($ingredientid && !$deleted && !$saveFailed)
 }
 
 $title = $deleted ? 'Ingredient deleted' : ($ingredientid ? 'Edit ingredient' : 'New ingredient');
-$usdaAvailable = !$deleted && !$missing && usda_available();
+$linkedId = !$deleted && !$missing ? (int)$ingredient['recipe'] : 0;
+$linkedRecipe = $linkedId ? dbquery('SELECT name, instructions, servings, calories, energy_density, carbs, fat, protein, fiber FROM recipes WHERE id = ?', $dbh, [$linkedId])->fetch() : null;
+$profile = $linkedRecipe ? linked_profile($linkedRecipe) : null;
+$cupGrams = !empty($profile['cups_per_serving']) ? $profile['serving_size'] / $profile['cups_per_serving'] : null;
+$usdaAvailable = !$deleted && !$missing && !$linkedId && usda_available();
 ui_start($title, 'ingredients', 'ingredient.css');
 ?>
 <div class="editor ingredient-editor">
@@ -165,9 +184,28 @@ ui_start($title, 'ingredients', 'ingredient.css');
          <label class="field">Ingredient name
              <input type="text" name="name" value="<?= h($ingredient['name']) ?>" data-usda-name required <?= !$ingredientid || isset($errors['name']) ? 'autofocus' : '' ?>>
          </label>
-         <p class="muted">Only the name is required. You can add the rest later.</p>
+         <?php if (!$linkedId) { ?><p class="muted">Only the name is required. You can add the rest later.</p><?php } ?>
          <section aria-labelledby="nutrition-heading">
              <h2 id="nutrition-heading">Nutrition per serving</h2>
+             <?php if ($linkedRecipe) { ?>
+                <p>Read-only · From the linked recipe <a href="showrecipe.php?recipeid=<?= $linkedId ?>"><?= h($linkedRecipe['name']) ?></a>.</p>
+                <dl class="grid linked-values">
+                   <?php foreach ($nutritionLabels + ['energy_density' => 'Energy density (kcal/g)'] as $field => $label) { ?>
+                      <div><dt><?= h($field === 'serving_size' ? 'Estimated serving weight' : $label) ?></dt>
+                         <dd><?= $field === 'serving_size' ? ($profile ? h(round($profile['serving_size'], 1)) . ' g' : 'Unknown') : h($linkedRecipe[$field]) ?></dd>
+                      </div>
+                   <?php } ?>
+                </dl>
+                <?php if ($profile) { ?>
+                   <p class="muted">1 count = 1 full batch (<?= h($linkedRecipe['servings']) ?> servings). Estimated batch weight: <?= h(round($profile['serving_size'] * $linkedRecipe['servings'], 1)) ?> g, based on calories and energy density.</p>
+                <?php } ?>
+                <?php if ($cupGrams) { ?>
+                   <p class="muted">Estimated weight per cup: <?= h(round($cupGrams, 1)) ?> g (<?= h(round($cupGrams / 28.349523125, 2)) ?> oz). Based on the recipe’s yield, calories and energy density.</p>
+                <?php } ?>
+                <a class="button" href="editrecipe.php?recipeid=<?= $linkedId ?>#nutrition">Edit nutrition in recipe</a>
+             <?php } elseif ($linkedId) { ?>
+                <p class="notice">The linked recipe is unavailable. Choose a different recipe or unlink it below.</p>
+             <?php } else { ?>
              <p class="muted">Use the serving size and nutrients from the package label. A serving weight is needed for recipe calculations. Blank nutrients are stored as zero.</p>
              <?php if ($usdaAvailable) { ?>
                 <div class="usda-lookup" data-usda></div>
@@ -175,10 +213,11 @@ ui_start($title, 'ingredients', 'ingredient.css');
                 <p class="muted">USDA lookup is not configured. Enter nutrition manually.</p>
              <?php } ?>
              <div class="grid">
-                <?php foreach(['serving_size' => 'Serving size (g)', 'calories' => 'Calories (kcal)', 'carbs' => 'Carbs (g)', 'fat' => 'Fat (g)', 'protein' => 'Protein (g)', 'fiber' => 'Fiber (g)'] as $field => $label) { ?>
+                <?php foreach($nutritionLabels as $field => $label) { ?>
                    <label class="field"><?= h($label) ?> <input type="text" inputmode="decimal" name="<?= h($field) ?>" value="<?= h($ingredient[$field]) ?>" data-ingredient-nutrient="<?= h($field) ?>"></label>
                <?php } ?>
             </div>
+            <?php } ?>
          </section>
          <details <?= $saveFailed ? 'open' : '' ?>>
             <summary>Package and price</summary>
@@ -189,7 +228,14 @@ ui_start($title, 'ingredients', 'ingredient.css');
                <label class="field">Units per package <input type="text" inputmode="decimal" name="units" value="<?= h($ingredient['units']) ?>"></label>
             </div>
          </details>
-         <details <?= $saveFailed ? 'open' : '' ?>>
+         <?php if (!$cupGrams) { ?>
+         <input type="hidden" name="cup_estimate" data-cup-estimate value="<?= h($ingredient['cup_estimate'] ?? '') ?>">
+         <p class="muted" data-cup-estimate-note <?= empty($ingredient['cup_estimate']) ? 'hidden' : '' ?>>
+            <?php if (!empty($ingredient['cup_estimate'])) { ?>
+               Estimated <?= round((float)$ingredient['ounces_cup'] * 28.349523125, 2) ?> g/cup from <?= h($ingredient['cup_estimate']) ?>.
+            <?php } ?>
+         </p>
+         <details <?= $saveFailed || isset($_GET['estimate']) ? 'open' : '' ?>>
              <summary>Weight and volume conversion</summary>
              <p class="muted">Enter the weight of one selected volume unit, for example 4 ounces per cup.</p>
              <div class="grid">
@@ -209,8 +255,10 @@ ui_start($title, 'ingredients', 'ingredient.css');
                 <?php } ?>
             </div>
          </details>
+         <?php } ?>
          <details <?= $saveFailed ? 'open' : '' ?>>
             <summary>Linked recipe</summary>
+            <p class="muted">Save to switch nutrition sources. Linking uses the recipe’s values; choosing None restores the ingredient’s own values.</p>
             <label class="field">Recipe
                <select name="recipe">
                   <option value="0">None</option>
@@ -236,5 +284,5 @@ ui_start($title, 'ingredients', 'ingredient.css');
       <?php } ?>
    <?php } ?>
 </div>
-<?php if ($usdaAvailable) { ?><script src="usda.js" defer></script><?php } ?>
+<?php if ($usdaAvailable) { ?><script src="usda.js?v=<?= filemtime(__DIR__ . '/usda.js') ?>" defer></script><?php } ?>
 <?php ui_end(); ?>

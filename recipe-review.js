@@ -18,7 +18,7 @@
       function snapshot() {
          return JSON.stringify([
             editor.hidden ? source.value : editor.innerHTML,
-            Array.from(form.elements).filter(field => !field.closest('#batch-scale') && field.matches('input:not([type=file]), select, textarea'))
+            Array.from(form.elements).filter(field => field.name !== 'pdf_reviewed' && !field.closest('#batch-scale') && field.matches('input:not([type=file]), select, textarea'))
                .map(field => [field.name, field.value, field.checked]),
          ]);
       }
@@ -257,6 +257,8 @@
             const unit = row.querySelector('[data-ingredient-unit]');
             const unknown = row.querySelector('[data-ingredient-unmeasured]');
             const current = amount.value.trim();
+            // An inferred batch is never a correction to a user's measurement.
+            if (measure.assumed && (current || unit.value)) continue;
             const sameAmount = Math.abs(ingredientAmount(current) - measure.number) < 0.000001;
             const sameUnit = unit.value === measure.unitId;
             if (sameAmount && sameUnit) continue;
@@ -271,6 +273,11 @@
                   }
                   if (!sameAmount) amount.value = measure.amount;
                   if (!sameUnit) unit.value = measure.unitId;
+                  if (measure.assumed) {
+                     const note = row.querySelector('[data-ingredient-comment]');
+                     if (!note.value.includes('Assumed full batch'))
+                        note.value = [note.value.trim(), 'Assumed full batch'].filter(Boolean).join(' — ');
+                  }
                }});
          }
          return suggestions;

@@ -42,6 +42,45 @@ For each setting, the environment names below are tried left to right:
 Editor-specific credentials override the shared username and password for
 writes. If no credentials are configured, the two accounts remain separate.
 
+## Bulk PDF import
+
+From home, choose **Import PDF**. Keep the browser open until the file has
+uploaded. Then you can close the browser and return to **Recent imports**.
+The worker reads pages locally with Poppler and the configured Qwen model.
+Each Qwen request, including page detection, recipe extraction and ingredient
+matching, can wait up to 30 minutes including time in the model queue.
+It groups consecutive pages by title and checks for existing recipes before
+creating anything. New recipes have public text like other recipes; only
+upload recipes you intend to publish. Source page pictures are home-only.
+
+New recipes stay in **Needs review** until you confirm review. Applying a
+suggestion checks **Mark reviewed** beside **Save recipe**. Uncheck it
+before saving if you want to finish later. The import list distinguishes
+saved edits from reviewed items. You can also mark a row reviewed there
+without applying suggestions.
+Missing ingredients, instructions or nutrition independently keep a recipe in
+that list. Existing matches are proposals: open the result, compare it with
+the saved recipe, choose changes, and save. Check quantities, page boundaries
+and nutrition against the source. Recognition can miss recipes and titles.
+
+Setup:
+
+1. Apply `migrations/pdf-import.sql` after the photo and Unicode migrations.
+   Give the browsing account SELECT on `pdf_jobs` and `pdf_items`, and the
+   editing account SELECT, INSERT, UPDATE and DELETE on those tables.
+2. Install `pdfinfo` and `pdftoppm` (Poppler), PHP CLI with the site's
+   extensions and the same database access as the web process. Configure
+   `$app_config['pdf_root']` or `RECIPES_PDF_ROOT` as a private directory
+   **outside** the web root writable by the site and worker. Configure the
+   local model as below. Include the directory in your private backups.
+3. Run `php pdf-worker.php` periodically as the website user, or install
+   `deploy/recipes-pdf.service` and `deploy/recipes-pdf.timer` under
+   `/etc/systemd/system`, adjusting the path and service account as needed.
+   Run `systemctl daemon-reload` and `systemctl enable --now recipes-pdf.timer`.
+   The database lock prevents concurrent processing. An interrupted run
+   resumes at the next scan or recipe not yet completed. After a reported
+   failure, correct the problem and choose **Retry import**.
+
 ## Recipe photos
 
 Run `migrations/recipe-photos.sql` once in the recipes database before
@@ -98,12 +137,66 @@ To add ingredients without comparing the other fields, switch to **Ingredients
 only**. **Whole recipe** fills empty fields and can replace instructions when
 you explicitly choose that option.
 
-Where the source gives no quantity, mark the amount unknown or fill it in.
+For a linked recipe, **1 count** means one full batch (all its servings).
+Use **1/2 count** for half a batch, or enter a specific weight or volume.
+When an import names a linked recipe without a quantity, it defaults to one
+batch and notes the assumption. Explicit measurements take precedence.
+For other missing quantities, mark the amount unknown or fill it in.
 The existing schema stores an unknown measurement as zero with the count unit;
 the editor shows it as unknown, and ingredient-based nutrition remains
 incomplete. An ordinary measured ingredient still requires a positive amount.
 
 ## USDA FoodData Central
+
+Apply `migrations/cup-estimate.sql` before deploying this version. When USDA
+has no exact portion for a cut, the importer can use a similar cut of the
+same food. For example, minced scallions use the chopped weight of 100 g/cup.
+The estimate and its source appear with the ingredient. Enter your own
+weight to replace the estimate.
+
+When a recipe specifies a preparation that affects measurement, imports
+distinguish entries such as **White mushrooms, whole** and **White mushrooms,
+sliced**. The model reads the preparation at measurement time, not just the
+finished dish. One USDA food can supply different cup weights for each form.
+Check the proposed name and portion before saving, especially if the recipe
+doesn't explicitly state when the food is cut.
+
+When saving or importing recipes, an ingredient without nutrition can link
+to a recipe with a unique matching title. This also works if the referenced
+recipe is added later. Use **Ingredients → Link recipes** to confirm similar
+titles. Existing links and recorded nutrients are preserved. A link is not
+a serving measurement: estimates still require amounts and usable weights.
+
+From **Ingredients → Fill missing data**, preview changes across the library.
+The same action on a PDF results page limits the scan to ingredients used in
+saved recipes linked to that import. Changes still apply to shared library
+records. No PDF needs to be uploaded or scanned again.
+
+For ingredients with saved nutrition, only missing conversions are eligible.
+USDA nutrients are rescaled to your serving weight and compared with
+allowances for label rounding. The local model chooses among compatible
+records. Recipe references and uncertain matches are left for manual review.
+Uncheck any suggestions you do not want before applying. An entry edited
+since the preview is skipped, not overwritten.
+
+The dropdown and local model share the same ranking. A measured cup weight
+can outweigh one missing nutrient. If USDA lists calories and three of the
+four gram values, the fourth starts at an editable **0 (assumed)**. The list
+still says 4/5. A missing calorie count or serving weight is not inferred.
+New and incomplete ingredients trigger matching when applied from an import.
+
+The recipe editor warns before adding an ingredient without the data needed
+to estimate nutrition. Match the ingredients, enter label values in Details,
+or choose **Save anyway** to finish later. **Needs review** includes recipes
+with blank ingredient records even if the book already lists recipe calories.
+
+**Match all ingredients** can also suggest USDA data for an existing, empty
+library entry. Check the source and portion first. Applying a match stages
+the change; **Save recipe** writes it to the shared ingredient library, which
+affects every recipe using that ingredient. Saving a recipe without opting
+in does not replace existing library data. Entries with a serving weight or
+any nonzero nutrient are protected from this bulk update. Use the individual
+ingredient editor to correct those entries.
 
 **Match all ingredients** compares recipe ingredients against existing entries
 and the local USDA catalog. The local model chooses candidates; the nutrition
