@@ -45,6 +45,19 @@ function prepared_food(array $raw, string $form): array
             break;
          }
       }
+      // These raw foods have household measures but no cut on the portion.
+      // Don't promote unrelated products or an ambiguous whole-item weight.
+      $source = match (strtolower($raw['description'] ?? '')) {
+         'lemon peel, raw' => $form === 'grated' ? 'raw lemon peel' : null,
+         'garlic, raw' => in_array($form, ['chopped','finely chopped','coarsely chopped','diced','minced'], true)
+            ? 'raw garlic' : null,
+         default => null,
+      };
+      if ($source && !array_key_exists('prepared_ounces', $raw)
+          && ($generic = usda_grams_per_cup($raw, null)) !== null) {
+         $raw['prepared_ounces'] = $generic / 28.349523125;
+         $raw['cup_estimate'] = $source;
+      }
    }
    return $raw;
 }
@@ -63,11 +76,22 @@ function preparation_catalog(array $queries, array $ids = []): array
          $base = 'scallions raw';
          if (!$form || $form === 'raw') $searches[$i] = $base;
       }
+      // The literal freshly squeezed entry lacks a cup weight.
+      if (!$form && preg_match('/^(?:freshly |fresh )?squeezed lemon juice$/i', $base))
+         $searches[$i] = 'lemon juice raw';
       if (!$form || in_array($form, ['cooked','uncooked','raw','baked','boiled','roasted','steamed'], true)) continue;
       // The generic chopped apple portion falls outside the variety-heavy
       // shortlist. Include it without replacing peeled or named varieties.
       if (preg_match('/^apples?$/i', $base) && in_array($form, ['chopped','finely chopped','coarsely chopped','diced','minced'], true))
          $base = 'apples raw with skin';
+      // Kitchen zest is grated peel: branded lemon-zest products hide the raw
+      // lemon peel, the only generic food with usable zest nutrients.
+      if (preg_match('/^lemon zests?$/i', $base) && $form === 'grated')
+         $base = 'lemon peel raw';
+      // Branded garlic jars crowd out the raw clove that cups of chopped
+      // garlic are measured from.
+      if (preg_match('/^garlic$/i', $base) && in_array($form, ['chopped','finely chopped','coarsely chopped','diced','minced'], true))
+         $base = 'garlic raw';
       $forms[$i] = [$form, count($searches), $scallions];
       $searches[] = $base;
    }

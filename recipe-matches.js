@@ -1,4 +1,4 @@
-window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nutrients, decimal, ingredientAmount, instructions}) {
+window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nutrients, decimal, ingredientAmount, instructions, pending = new Set(), onSettled = () => {}}) {
    const start = document.getElementById('match-ingredients');
    const status = document.getElementById('ingredient-match-status');
    const review = document.getElementById('ingredient-match-review');
@@ -40,6 +40,7 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
    };
    let items = [];
    let requestContext;
+   let generation = 0;
 
    function conversionWarning(item, data, existing) {
       const {unitId, unknown, line} = item.draft;
@@ -164,9 +165,9 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
       all.disabled = !confident;
    }
 
-   function apply(item, confidentOnly = false) {
+   function apply(item, confidentOnly = false, skipLibrary = false) {
       const plan = proposal(item);
-      if ((!plan.name && !plan.fills) || (confidentOnly && !plan.confident)) return false;
+      if ((!plan.name && !plan.fills) || (confidentOnly && !plan.confident) || (skipLibrary && plan.complete)) return false;
       item.applied = true;
       item.appliedToLibrary = plan.complete;
       if (plan.name) {
@@ -274,28 +275,37 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
    }
 
    start.hidden = false;
-   start.addEventListener('click', async () => {
+   // targets: freshly imported rows to match and auto-apply; omitted for the manual, review-only run.
+   async function run(targets) {
+      const auto = Boolean(targets);
+      const mine = ++generation;
       review.hidden = true;
       list.replaceChildren();
       const details = context();
       requestContext = JSON.stringify(details);
-      items = Array.from(rows.children, row => {
+      items = Array.from(targets || rows.children, row => {
          const draft = snapshot(row);
          return {row, draft, original: JSON.stringify(draft)};
-      }).filter(item => item.draft.line.name);
+      }).filter(item => item.draft.line.name && item.row.parentElement === rows);
       if (!items.length) {
+         if (auto) {
+            targets.forEach(row => pending.delete(row));
+            onSettled();
+            return;
+         }
          status.textContent = 'Enter an ingredient name first.';
          rows.querySelector('[data-ingredient-name]')?.focus();
          return;
       }
       const body = {recipe_token: form.elements.recipe_token.value, ...details, lines: items.map(item => item.draft.line)};
       start.disabled = true;
-      status.textContent = 'Looking for ingredient matches…';
+      status.textContent = auto ? 'Matching imported ingredients…' : 'Looking for ingredient matches…';
       try {
          const response = await fetch('matchingredients.php', {
             method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
          });
          const result = await response.json();
+         if (mine !== generation) return;
          if (!response.ok) throw new Error(result?.error || 'Could not match ingredients.');
          if (!Array.isArray(result.matches) || result.matches.length !== items.length || result.matches.some(match => !match))
             throw new Error('Could not read the ingredient matches.');
@@ -305,18 +315,44 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
          });
          refresh();
          review.hidden = false;
+         if (auto) {
+            let count = 0;
+            for (const item of items) if (apply(item, true, true)) count++;
+            status.textContent = `${count} confident ${count === 1 ? 'match' : 'matches'} applied to imported ingredients.` +
+               (count < items.length ? ' Review the rest below.' : '');
+            return;
+         }
          const hasBlankMatch = items.some(item => item.match.status !== 'recipe' &&
             blankExisting(ingredientsByName.get(key(item.draft.line.name))));
          status.textContent = 'Matches ready to review.' +
             (hasBlankMatch ? ' Applying nutrition to blank library ingredients updates the shared library when you save.' : '');
          if (document.activeElement === document.body || document.activeElement === start) heading.focus();
       } catch (error) {
+         if (mine !== generation) return;
          items = [];
          status.textContent = `${error.message || 'Could not match ingredients.'} Your draft is unchanged.`;
       } finally {
-         start.disabled = false;
+         if (mine === generation) {
+            start.disabled = false;
+            if (auto) {
+               targets.forEach(row => pending.delete(row));
+               onSettled();
+            }
+         }
       }
-   });
+   }
+
+   start.addEventListener('click', () => run());
+   // A later import replaces an unfinished lookup and covers its rows too.
+   refresh.autoMatch = fresh => {
+      // Do not resubmit a row the user changed during the previous request.
+      for (const item of items) {
+         if (item.stale || item.row.parentElement !== rows || JSON.stringify(snapshot(item.row)) !== item.original)
+            pending.delete(item.row);
+      }
+      fresh.forEach(row => pending.add(row));
+      return run(Array.from(pending));
+   };
 
    all.addEventListener('click', () => {
       refresh();

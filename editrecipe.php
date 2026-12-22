@@ -534,7 +534,7 @@ ui_start($title, 'recipes', 'recipe-editor.css');
                      <div><dt><?= h($label) ?></dt><dd data-draft-nutrient="<?= h($field) ?>">—</dd></div>
                   <?php } ?>
                </dl>
-               <p class="muted" id="draft-estimate-status"></p>
+               <p class="muted" id="draft-estimate-status" role="status"></p>
                <div id="estimate-photos" hidden>
                   <strong>Check the source photos</strong>
                   <p class="muted">Tap a photo to open it full-size in a new tab.</p>

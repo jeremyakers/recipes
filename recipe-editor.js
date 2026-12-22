@@ -18,6 +18,7 @@
    const nutrients = ['calories', 'carbs', 'fat', 'protein', 'fiber'];
    let nextIndex = rows.children.length;
    let refreshMatches;
+   const matching = new Set();
 
    function blankLibraryNutrition(ingredient) {
       return ingredient && decimal(ingredient.recipe) === 0 && decimal(ingredient.serving_size) <= 0
@@ -109,7 +110,8 @@
          if (existing?.recipe > 0 && units.get(row.querySelector('[data-ingredient-unit]').value)?.sname === 'count')
             extras.push('1 count = 1 full batch');
          if (complete) extras.push('library update pending');
-         if (missing?.length) extras.push(`missing ${missing.join(', ')}`);
+         if (matching.has(row)) extras.push('looking up nutrition');
+         else if (missing?.length) extras.push(`missing ${missing.join(', ')}`);
          else if (!existing || complete) extras.push('nutrition entered');
          const estimate = cupEstimateNote(row, existing, complete);
          if (estimate) extras.push(estimate);
@@ -315,6 +317,7 @@
       const problems = [];
       const incomplete = [];
       const totals = Object.fromEntries(nutrients.map(key => [key, 0]));
+      let pending = 0;
       for (const line of draft) {
          const existing = ingredientsByName.get(line.name.toLowerCase());
          const blank = blankLibraryNutrition(existing);
@@ -348,10 +351,16 @@
             : conversion === 'weight per cup' ? '[data-ingredient-nutrient="ounces_cup"]'
             : conversion === 'weight per item' ? '[data-ingredient-nutrient="size"]' : '[data-ingredient-unit]';
          if (line.name) {
+            const waiting = matching.has(line.row);
             updateSummary(line.row, {name: line.name, existing, complete: line.complete,
-               missing: inline || blank ? missing : []});
+               missing: waiting ? [] : inline || blank ? missing : []});
             if ((inline || blank) && missing.length && (!existing || line.complete || changedLine(line)))
                incomplete.push({line, reason: missing.join(', '), selector});
+            // Keep the incomplete-save warning even while the lookup is running.
+            if (waiting) {
+               pending++;
+               continue;
+            }
          }
          if (!line.name || !measured) {
             problems.push({line, reason: !line.name ? 'ingredient name' : !unit && !line.unmeasured ? 'unit' : 'amount',
@@ -385,7 +394,7 @@
             totals[key] += value >= 0 ? value * grams / servingSize : NaN;
          }
       }
-      const ready = draft.length > 0 && servings > 0 && !problems.length;
+      const ready = draft.length > 0 && servings > 0 && !problems.length && !pending;
       issues.replaceChildren();
       issues.hidden = !problems.length;
       for (const {line, existing, reason, selector} of problems) {
@@ -426,6 +435,7 @@
       }
       useDraft.disabled = !ready || estimatedValues.some(output => output.textContent === '—');
       const status = !draft.length ? 'Add ingredients to see estimates.'
+         : pending ? 'Looking up nutrition for imported ingredients…'
          : !(servings > 0) ? 'Enter a serving count to see estimates.'
          : problems.length ? 'Estimates need the details below. Library entries open in a new tab.'
          : useDraft.disabled ? 'Missing nutrient values. Use 0 only when the label says zero.'
@@ -490,6 +500,7 @@
       refreshMatches = window.setupRecipeMatches({
          rows, form: source.form, ingredientsByName, units, nutrients, decimal, ingredientAmount,
          instructions: () => editor.hidden ? source.value : editor.innerText,
+         pending: matching, onSettled: () => refreshEstimates(),
       });
    }
 
@@ -526,11 +537,13 @@
       const totalLimit = Number(document.getElementById('recipe-photos').dataset.photoTotal);
       let nextImage = 1;
       const unitIds = new Map(estimateData.units.map(unit => [unit.sname.trim().toLowerCase(), String(unit.id)]));
-      let addedForMatching = false;
+      const freshRows = new Set();
       function matchImportedRows() {
-         if (!addedForMatching) return;
-         addedForMatching = false;
-         if (matchAll && !matchAll.disabled) matchAll.click();
+         const fresh = Array.from(freshRows).filter(row => row.parentElement === rows);
+         freshRows.clear();
+         if (!fresh.length || !refreshMatches?.autoMatch) return;
+         refreshMatches.autoMatch(fresh);
+         refreshEstimates();
       }
       const review = importPanel.dataset.hasRecipe === '1' ? window.setupRecipeReview({
          savedRows: estimateData.savedRows,
@@ -999,7 +1012,7 @@
       function fillImportedRow(row, name, {amount, unitId, measured, comment}) {
          const ingredient = resolveIngredientName(name) || name;
          const record = ingredientsByName.get(ingredient.toLowerCase());
-         if (!record || blankLibraryNutrition(record)) addedForMatching = true;
+         if (!record || blankLibraryNutrition(record)) freshRows.add(row);
          row.querySelector('[data-ingredient-name]').value = ingredient;
          row.querySelector('[data-ingredient-amount]').value = measured ? amount : '';
          row.querySelector('[data-ingredient-unit]').value = measured ? unitId : '';

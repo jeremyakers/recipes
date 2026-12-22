@@ -191,6 +191,10 @@ can outweigh one missing nutrient. If USDA lists calories and three of the
 four gram values, the fourth starts at an editable **0 (assumed)**. The list
 still says 4/5. A missing calorie count or serving weight is not inferred.
 New and incomplete ingredients trigger matching when applied from an import.
+Confident matches for newly added ingredients fill the draft automatically.
+The draft estimate shows when matching is in progress. Check any remaining
+gaps in the ingredient list. Updates to shared library entries still require
+your approval, and nothing is saved until you save the recipe.
 
 The recipe editor warns before adding an ingredient without the data needed
 to estimate nutrition. Match the ingredients, enter label values in Details,

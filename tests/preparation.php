@@ -150,6 +150,43 @@ $exactConflict['foodPortions'][] = ['gramWeight' => 90, 'amount' => 1, 'modifier
 $exactConflict['foodPortions'][] = ['gramWeight' => 95, 'amount' => 1, 'modifier' => 'cup, minced'];
 expect_preparation(null, usda_food_details(prepared_food($exactConflict, 'minced'))['ounces_cup'],
    'conflicting exact weights cannot be bypassed with a related cut');
+$peel = ['description' => 'Lemon peel, raw', 'foodPortions' => [
+   ['gramWeight' => 6, 'amount' => 1, 'modifier' => 'tbsp'],
+   ['gramWeight' => 2, 'amount' => 1, 'modifier' => 'tsp'],
+]];
+$zest = prepared_food($peel, 'grated');
+expect_preparation(96 / 28.349523125, $zest['prepared_ounces'], 'unlabeled peel measures scale to a zest cup');
+expect_preparation('raw lemon peel', $zest['cup_estimate'], 'zest cites the uncut peel');
+expect_preparation('Estimated 96 g/cup from raw lemon peel · 0/5 nutrients', usda_coverage($zest),
+   'coverage labels the generic estimate');
+$gratedPeel = ['description' => 'Lemon peel, raw',
+   'foodPortions' => [['gramWeight' => 6, 'amount' => 1, 'modifier' => 'tbsp, grated']]];
+$exactZest = prepared_food($gratedPeel, 'grated');
+expect_preparation(96 / 28.349523125, $exactZest['prepared_ounces'], 'a labeled grated portion stays exact');
+expect_preparation(false, isset($exactZest['cup_estimate']), 'exact zest is not flagged');
+$slicedCucumber = ['description' => 'Cucumber, raw', 'foodPortions' => [
+   ['gramWeight' => 130, 'amount' => 1, 'modifier' => 'cup'],
+   ['gramWeight' => 119, 'amount' => 1, 'modifier' => 'cup, sliced'],
+]];
+expect_preparation(null, usda_food_details(prepared_food($slicedCucumber, 'chopped'))['ounces_cup'],
+   'a labeled different cut still blocks the plain cup');
+$fnddsGarlic = ['description' => 'Garlic, raw', 'foodPortions' => [
+   ['amount' => null, 'portionDescription' => '1 clove', 'modifier' => '60581', 'gramWeight' => 3.0],
+   ['amount' => null, 'portionDescription' => '1 cup', 'modifier' => '10205', 'gramWeight' => 135.0],
+]];
+$fnddsChopped = prepared_food($fnddsGarlic, 'chopped');
+expect_preparation(135 / 28.349523125, $fnddsChopped['prepared_ounces'], 'plain FNDDS cup portions estimate too');
+expect_preparation('raw garlic', $fnddsChopped['cup_estimate'], 'numeric portion codes never act as cut labels');
+$fnddsClove = ['description' => 'Garlic, raw', 'foodPortions' => [
+   ['amount' => null, 'portionDescription' => '1 clove', 'modifier' => '60581', 'gramWeight' => 3.0],
+]];
+expect_preparation(null, usda_food_details(prepared_food($fnddsClove, 'chopped'))['ounces_cup'],
+   'a clove count is not a household cup');
+$driedOnion = ['description' => 'Onions, dehydrated flakes',
+   'foodPortions' => [['gramWeight' => 56, 'amount' => 1, 'modifier' => 'cup']]];
+$dried = prepared_food($driedOnion, 'chopped');
+expect_preparation(false, isset($dried['prepared_ounces']) || isset($dried['cup_estimate']),
+   'a processed state is never a fresh cut estimate');
 // Model the local search limit: branded products crowd out the raw vegetable
 // unless the query specifies raw. USDA measures chopped, not minced, onions.
 function usda_rank_options(array $options, array $foods): array
@@ -167,10 +204,31 @@ function usda_catalog_with_coverage(array $queries, array $ids): array
       'foodPortions'=>[['amount'=>1, 'gramWeight'=>90, 'modifier'=>'cup, minced']]];
    $related = ['fdcId'=>4, 'description'=>'Carrots, raw', 'dataType'=>'SR Legacy',
       'foodPortions'=>[['amount'=>1, 'gramWeight'=>100, 'modifier'=>'cup, chopped']]];
-   return ['foods'=>[1=>$onion, 2=>$brand, 3=>$exact, 4=>$related], 'results'=>array_map(static fn($q) => match ($q) {
+   $lemonJuice = ['fdcId'=>10, 'description'=>'Lemon juice, raw', 'dataType'=>'SR Legacy',
+      'foodPortions'=>[['amount'=>1, 'gramWeight'=>244, 'modifier'=>'cup']]];
+   $freshSqueezed = ['fdcId'=>11, 'description'=>'Lemon juice, 100%, freshly squeezed', 'dataType'=>'Survey (FNDDS)'];
+   $lemonPeel = ['fdcId'=>12, 'description'=>'Lemon peel, raw', 'dataType'=>'SR Legacy',
+      'foodPortions'=>[['amount'=>1, 'gramWeight'=>6, 'modifier'=>'tbsp'], ['amount'=>1, 'gramWeight'=>2, 'modifier'=>'tsp']]];
+   $lemonFlesh = ['fdcId'=>13, 'description'=>'Lemons, raw, without peel', 'dataType'=>'SR Legacy',
+      'foodPortions'=>[['amount'=>1, 'gramWeight'=>212, 'modifier'=>'cup, sections']]];
+   $garlicRaw = ['fdcId'=>14, 'description'=>'Garlic, raw', 'dataType'=>'SR Legacy',
+      'foodPortions'=>[['amount'=>1, 'gramWeight'=>136, 'modifier'=>'cup'],
+         ['amount'=>1, 'gramWeight'=>2.8, 'modifier'=>'tsp'], ['amount'=>1, 'gramWeight'=>3, 'modifier'=>'clove']]];
+   $garlicFoundation = ['fdcId'=>15, 'description'=>'Garlic, raw', 'dataType'=>'Foundation'];
+   $garlicInOil = ['fdcId'=>16, 'description'=>'CHOPPED GARLIC', 'dataType'=>'Branded',
+      'servingSize'=>5, 'servingSizeUnit'=>'g', 'householdServingFullText'=>'1 tsp'];
+   return ['foods'=>[1=>$onion, 2=>$brand, 3=>$exact, 4=>$related, 10=>$lemonJuice, 11=>$freshSqueezed,
+      12=>$lemonPeel, 13=>$lemonFlesh, 14=>$garlicRaw, 15=>$garlicFoundation, 16=>$garlicInOil],
+      'results'=>array_map(static fn($q) => match ($q) {
       'scallions raw' => [$onion],
       'scallions', 'scallion cream cheese' => [$brand],
       'Carrots' => [$related, $exact],
+      'freshly squeezed lemon juice' => [$freshSqueezed],
+      'lemon juice raw' => [$lemonJuice],
+      'Lemon zest, grated' => [],
+      'lemon peel raw' => [$lemonPeel, $lemonFlesh],
+      'Garlic, chopped' => [$garlicInOil],
+      'garlic raw' => [$garlicFoundation, $garlicRaw],
       default => [],
    }, $queries)];
 }
@@ -186,4 +244,20 @@ expect_preparation('chopped', $minced['cup_estimate'], 'minced scallions cite ch
 $chopped = prepared_food($search['foods'][1], 'chopped');
 expect_preparation(100 / 28.349523125, $chopped['prepared_ounces'], 'keep the measured chopped weight');
 expect_preparation(false, isset($chopped['cup_estimate']), 'exact chopped scallions are not flagged');
+$search = preparation_catalog(['freshly squeezed lemon juice', 'Lemon zest, grated', 'Garlic, chopped']);
+expect_preparation([[10], [12], [14, 16]], array_map(static fn($rows) => array_column($rows, 'fdcId'),
+   $search['results']), 'aliases bring the raw lemon juice, raw peel and raw garlic to each lookup');
+expect_preparation('244 g/cup · 0/5 nutrients', usda_coverage($search['foods'][10]),
+   'freshly squeezed lemon juice measures as the raw juice');
+expect_preparation('Estimated 96 g/cup from raw lemon peel · 0/5 nutrients', $search['results'][1][0]['coverage'],
+   'grated zest is estimated from the raw peel alone');
+expect_preparation('Estimated 136 g/cup from raw garlic · 0/5 nutrients', $search['results'][2][0]['coverage'],
+   'the generic raw garlic outranks branded garlic jars');
+$draft = ['lines' => [
+   ['name'=>'freshly squeezed lemon juice', 'preparation'=>'', 'unit'=>'cups', 'comment'=>''],
+   ['name'=>'Lemon zest, grated', 'preparation'=>'', 'unit'=>'cups', 'comment'=>''],
+   ['name'=>'Garlic, chopped', 'preparation'=>'', 'unit'=>'cups', 'comment'=>''],
+]];
+expect_preparation(['freshly squeezed lemon juice', 'Lemon zest, grated', 'Garlic, chopped'],
+   array_column(prepared_recipe($draft, [])['lines'], 'name'), 'aliases never rename the ingredient');
 echo "Preparation tests passed.\n";
