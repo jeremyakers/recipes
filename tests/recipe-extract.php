@@ -302,4 +302,8 @@ expect_extraction(['name' => 'Rolled Oats', 'amount' => '1 1/2', 'unit' => 'cups
 expect_extraction('6', $notes['protein'], 'per-serving protein');
 expect_extraction('', $notes['calories'], 'whole-batch calories not copied or calculated');
 expect_extraction('', $notes['fat'], 'whole-batch fat not copied or calculated');
+foreach ([['baguette','16','count','slices, toasted','Baguette, sliced'], ['baguette','1','count','','baguette'],
+   ['baguette','2','cups','sliced','baguette'], ['light bread','2','count','slices','light bread'],
+   ['Baguette, sliced','4','count','slices','Baguette, sliced']] as [$name, $amount, $unit, $comment, $expected])
+   expect_extraction($expected, recipe_sliced_loaf(compact('name','amount','unit','comment'))['name'], "slices of $name, $unit");
 echo "Porridge: source fraction preserved; only explicitly per-serving nutrition copied.\n";

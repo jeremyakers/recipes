@@ -113,7 +113,8 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
             measure[field] = fills[field] = Number(value.toPrecision(5));
       }
       if (complete) measure.units = exact.units;
-      const estimate = fills.ounces_cup > 0 ? cupEstimateNote(food) : '';
+      const estimate = fills.ounces_cup > 0 && !(fills.size > 0) ? cupEstimateNote(food) : '';
+      const itemEstimate = fills.size > 0 && typeof food.size_note === 'string' ? food.size_note : '';
       const weight = conversionWarning(item, measure, complete);
       const servingWarning = serving > 0 && providedServing > 0 ? '' : 'Cannot scale nutrition without a valid serving size.';
       const missing = nutrients.filter(field => values[field] === '' && !(field in fills));
@@ -130,8 +131,9 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
          candidate: food.description,
          complete,
          fills: canFill ? fills : null,
-         cupEstimate: estimate && fills.ounces_cup > 0 ? food.cup_estimate.trim() : '',
-         estimateNote: estimate,
+         cupEstimate: fills.ounces_cup > 0 && cupEstimateNote(food) ? food.cup_estimate.trim() : '',
+         itemEstimate,
+         estimateNote: itemEstimate || estimate,
          message: [
             canFill ? `Fill empty fields: ${amounts.join('; ')}.` : 'No empty fields can be filled.',
             complete ? (canComplete ? libraryNotice : 'Review the serving size and nutrition in the ingredient row before updating the library.') : '',
@@ -182,6 +184,9 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
          }
          const fields = nutrition(item.row);
          for (const [field, value] of Object.entries(plan.fills)) fields[field].value = value;
+         const comment = input(item.row, 'comment');
+         if (plan.itemEstimate && !comment.value.includes('Estimated weight:'))
+            comment.value = [comment.value.trim(), plan.itemEstimate].filter(Boolean).join(' — ');
          fields[Object.keys(plan.fills)[0]].dispatchEvent(new Event('input', {bubbles: true}));
          const estimate = item.row.querySelector('[data-cup-estimate]');
          if (estimate && plan.fills.ounces_cup > 0) {

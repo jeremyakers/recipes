@@ -168,8 +168,9 @@ $slicedCucumber = ['description' => 'Cucumber, raw', 'foodPortions' => [
    ['gramWeight' => 130, 'amount' => 1, 'modifier' => 'cup'],
    ['gramWeight' => 119, 'amount' => 1, 'modifier' => 'cup, sliced'],
 ]];
-expect_preparation(null, usda_food_details(prepared_food($slicedCucumber, 'chopped'))['ounces_cup'],
-   'a labeled different cut still blocks the plain cup');
+$choppedCucumber = prepared_food($slicedCucumber, 'chopped');
+expect_preparation([119 / 28.349523125, 'sliced'], [$choppedCucumber['prepared_ounces'], $choppedCucumber['cup_estimate']],
+   'with no closer cut, chopped uses the sliced weight and says so');
 $fnddsGarlic = ['description' => 'Garlic, raw', 'foodPortions' => [
    ['amount' => null, 'portionDescription' => '1 clove', 'modifier' => '60581', 'gramWeight' => 3.0],
    ['amount' => null, 'portionDescription' => '1 cup', 'modifier' => '10205', 'gramWeight' => 135.0],
@@ -272,4 +273,11 @@ expect_preparation([[17],[18],[]], array_map(static fn($rows) => array_column($r
    $choices['results']), 'find the selected fresh ingredients without changing dried cilantro');
 expect_preparation('Estimated 16 g/cup from raw cilantro leaves · 0/5 nutrients',
    $choices['results'][1][0]['coverage'], 'flag the generic leaf weight');
+$plain = ['description'=>'Arugula, raw', 'dataType'=>'SR Legacy',
+   'foodPortions'=>[['amount'=>1, 'modifier'=>'leaf', 'gramWeight'=>2], ['amount'=>1, 'modifier'=>'cup', 'gramWeight'=>20]]];
+expect_preparation('raw arugula', prepared_food($plain, 'shredded')['cup_estimate'] ?? null, 'plain raw cup is a flagged estimate');
+expect_preparation(false, isset(prepared_food(['dataType'=>'Branded'] + $plain, 'shredded')['cup_estimate']), 'not for products');
+expect_preparation(false, isset(prepared_food(['description'=>'Dill, fresh, dried'] + $plain, 'chopped')['cup_estimate']), 'not for dried food');
+$grated = ['description'=>'Carrots, raw', 'foodPortions'=>[['amount'=>1, 'modifier'=>'cup, grated', 'gramWeight'=>110]]];
+expect_preparation('grated', prepared_food($grated, 'shredded')['cup_estimate'] ?? null, 'shredded uses the grated weight');
 echo "Preparation tests passed.\n";

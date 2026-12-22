@@ -191,7 +191,7 @@ function recipe_extract_result(string $response, array $categories): array
       $line['preparation'] = is_string($row->preparation ?? null) ? trim($row->preparation) : '';
       if (!in_array($line['unit'], RECIPE_EXTRACT_UNITS, true))
          throw new RuntimeException($error);
-      $result['lines'][] = recipe_estimate_pinch(recipe_extract_range(recipe_extract_alternative($line), $result['instructions']));
+      $result['lines'][] = recipe_estimate_pinch(recipe_extract_range(recipe_sliced_loaf(recipe_extract_alternative($line)), $result['instructions']));
    }
    return $result;
 }
@@ -367,6 +367,18 @@ function recipe_extract_range(array $line, string $instructions = ''): array
    $comment = is_string($line['comment'] ?? null) ? trim($line['comment']) : '';
    if (!str_contains($comment, $note))
       $line['comment'] = ($comment === '' ? '' : $comment . ' — ') . $note;
+   return $line;
+}
+
+// Sixteen slices of a baguette are not sixteen baguettes. Name the slice, so
+// its weight can't be confused with a whole loaf in the ingredient library.
+function recipe_sliced_loaf(array $line): array
+{
+   if (($line['unit'] ?? '') === 'count' && is_string($line['name'] ?? null)
+       && preg_match('/\b(?:baguettes?|loaf|loaves|ciabatta)\b/i', $line['name'])
+       && !preg_match('/,|\bslice/i', $line['name'])
+       && preg_match('/^(?:(?:thin|thick)(?:ly)? )?(?:slices?|sliced)\b/i', $line['comment'] ?? ''))
+      $line['name'] = ucfirst($line['name']) . ', sliced';
    return $line;
 }
 

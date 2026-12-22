@@ -149,6 +149,13 @@ nutrition and lists the other as a substitute in the note. For example,
 “red or green bell peppers” can become red bell peppers with the note
 “Substitute: green bell peppers.” The recipe text keeps both options.
 
+Matching asks the local model for USDA's own names first, so “extra-virgin
+olive oil” finds olive oil and “baguette” finds French bread. Foods with
+every nutrient and a weight for the recipe's unit are offered first. If the
+model still picks one without them, it is asked again with only complete
+foods. Counted items such as bread slices use the closest USDA portion, with
+“Estimated weight” in the note.
+
 For a linked recipe, **1 count** means one full batch (all its servings).
 Use **1/2 count** for half a batch, or enter a specific weight or volume.
 When an import names a linked recipe without a quantity, it defaults to one

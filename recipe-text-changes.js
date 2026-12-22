@@ -201,18 +201,45 @@
       const imported = incoming.replace(photo, '').split(/\r\n?|\n/)
          .map(line => line.trim().replace(/\s+/g, ' ')).filter(Boolean);
       const ranges = ingredientLines.filter(line => line?.range);
-      if (!imported.length && !ranges.length) return [];
+      const quantities = ingredientLines.filter(line => line?.amount && typeof line.name === 'string');
+      if (!imported.length && !quantities.length) return [];
       const rich = editor && !editor.hidden ? editor : null;
       const field = rich || source;
       const doc = field.ownerDocument;
       const {lines, markup} = recipeLines(rich, source, doc);
       if (lines.map(line => line.text).join(' ') === imported.join(' ')) {
-         if (!ranges.length || !lines.length) return [];
+         if (!quantities.length || !lines.length) return [];
          imported.length = 0; // Only compare quantities, not line wrapping.
       }
       const changes = [];
       const escapeText = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
       const notify = () => field.dispatchEvent(new Event('input', {bubbles: true}));
+
+      // A scan can garble just the amount, such as "‘/4 teaspoon salt". Correct it
+      // only when it isn't a number and exactly one imported ingredient fits.
+      function garbledAmount(line) {
+         const units = {cups: 'cups?|c', tbs: 'tbsp?|tablespoons?', tsp: 'tsp|teaspoons?',
+            lbs: 'lbs?|pounds?', oz: 'oz|ounces?', g: 'g|grams?'};
+         const words = text => (text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) || []);
+         const match = line.text.match(/^((?:\d+ )?)(\S{1,5}) (\p{L}+)\.? (.+)$/u);
+         if (!match || /^\p{L}+$/u.test(match[2]) || !/[\/⁄\p{N}]/u.test(match[2])) return null;
+         const number = /^(?:\d+|\d*\.\d+|\d+[\/⁄][1-9]\d*|\d*[¼½¾⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞])$/u;
+         // A bullet, plus sign or footnote mark next to a readable amount is fine.
+         const token = match[2].replace(/^[•·*+(~-]+|[*†)]+$/g, '');
+         if (token.split(/[-–—]/).every(part => number.test(part))) return null;
+         const rest = words(match[4]);
+         const found = quantities.filter(item => {
+            const [base, ...forms] = item.name.split(',');
+            const name = words(forms.length ? base : item.name);
+            return units[item.unit] && new RegExp(`^(?:${units[item.unit]})$`, 'i').test(match[3]) &&
+               name.length && name.every(word => rest.includes(word));
+         });
+         if (found.length !== 1 || found[0].range) return null;
+         const amount = found[0].amount.trim();
+         if (!/^(?:\d+ )?\d+\/[1-9]\d*$|^\d+(?:\.\d+)?$/.test(amount)) return null;
+         return {label: 'Ingredient amount', start: 0, end: match[1].length + match[2].length,
+            replacement: amount.replace(/ ?(\d+\/\d+)$/, (all, f) => fractions[f] || all)};
+      }
 
       function ingredientRange(line) {
          if (!ranges.length) return null;
@@ -319,11 +346,11 @@
       }
 
       function updateLine(line, i, after) {
-         const range = ingredientRange(line);
+         const range = ingredientRange(line) || garbledAmount(line);
          const edits = [];
          if (range) {
             const afterText = line.text.slice(0, range.start) + range.replacement + line.text.slice(range.end);
-            edits.push({label: 'Ingredient range', start: range.start, end: range.end,
+            edits.push({label: range.label || 'Ingredient range', start: range.start, end: range.end,
                afterText, nextStart: range.start, nextEnd: range.start + range.replacement.length,
                replaceStart: range.start, replaceEnd: range.end, replacement: range.replacement});
          }

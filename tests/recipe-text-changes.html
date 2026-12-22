@@ -94,6 +94,29 @@
       apply(countRange);
       equal(editor.innerHTML, '<p>2 to 3 cloves garlic</p><p>Stir.</p>');
 
+      const salt = {name: 'Salt', unit: 'tsp', amount: '1/4'};
+      const dill = {name: 'Dill, chopped', unit: 'tbs', amount: '1'};
+      editor.innerHTML = '<p>1 tablespoon chopped dill</p><p><b>‘/4 teaspoon salt</b></p><p>Stir.</p>';
+      const garbled = suggestIngredients('Stir.', [salt, dill]);
+      equal(garbled.length, 1);
+      equal(garbled[0].label, 'Ingredient amount');
+      equal(garbled[0].before.slice(garbled[0].beforeStart, garbled[0].beforeEnd), '‘/4');
+      apply(garbled);
+      equal(editor.innerHTML, '<p>1 tablespoon chopped dill</p><p><b>¼ teaspoon salt</b></p><p>Stir.</p>');
+      editor.hidden = true;
+      source.value = '<p><b>l/4 teaspoon salt</b></p><p>Stir.</p>';
+      apply(suggestIngredients('Stir.', [salt]));
+      equal(source.value, '<p><b>¼ teaspoon salt</b></p><p>Stir.</p>');
+      editor.hidden = false;
+      // Readable amounts, words, other units and ambiguous ingredients stay alone.
+      for (const text of ['½ teaspoon salt', '1/2 teaspoon salt', '1-1/2 teaspoon salt', '1½ teaspoon salt',
+         'One teaspoon salt', '•1 teaspoon salt', '1/2* teaspoon salt', '+2 teaspoon salt', '1 ½ teaspoon salt', 'l/4 cup salt', 'l/4 teaspoon pepper']) {
+         editor.innerHTML = `<p>${text}</p><p>Stir.</p>`;
+         equal(suggestIngredients('Stir.', [salt, dill]).length, 0);
+      }
+      editor.innerHTML = '<p>l/4 teaspoon salt</p><p>Stir.</p>';
+      equal(suggestIngredients('Stir.', [salt, {...salt, amount: '1/2'}]).length, 0);
+
       for (const text of [
          '1/4 to 1/2 cup chopped garlic',
          '1/4 to 1/2 teaspoon freshly squeezed lemon juice',

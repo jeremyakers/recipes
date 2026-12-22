@@ -102,6 +102,7 @@ function usda_cup_multiplier(string $unit): ?int
       'cup', 'cups' => 1,
       'tbsp', 'tablespoon', 'tablespoons' => 16,
       'tsp', 'teaspoon', 'teaspoons' => 48,
+      'fl oz', 'fl. oz', 'fluid ounce', 'fluid ounces' => 8,
       default => null,
    };
 }
@@ -111,7 +112,7 @@ function usda_cup_measure(string $text, ?float $defaultAmount = null): ?array
 {
    $text = strtr(trim($text), ['¼' => ' 1/4', '½' => ' 1/2', '¾' => ' 3/4',
       '⅓' => ' 1/3', '⅔' => ' 2/3', '⅛' => ' 1/8', '⁄' => '/']);
-   if (!preg_match('~^\s*(?:(?:(?:(\d+)\s+)?(\d+)/(\d+)|(\d*\.\d+|\d+))\s*)?([a-z]+)\b~i',
+   if (!preg_match('~^\s*(?:(?:(?:(\d+)\s+)?(\d+)/(\d+)|(\d*\.\d+|\d+))\s*)?(fl\.?\ oz|fluid\ ounces?|[a-z]+)\b~i',
       $text, $match, PREG_UNMATCHED_AS_NULL))
       return null;
 

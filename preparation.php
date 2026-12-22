@@ -108,10 +108,12 @@ function preparation_weight(array $rawFood, string $prep, ?bool &$conflicting = 
 function preparation_cut_estimate(array $rawFood, string $prep): ?array
 {
    $related = match (preparation_form($prep)) {
-      'minced' => ['finely chopped', 'chopped'],
-      'finely chopped', 'coarsely chopped' => ['chopped'],
-      'diced' => ['chopped'],
-      'chopped' => ['diced'],
+      'minced' => ['finely chopped', 'chopped', 'sliced'],
+      'finely chopped', 'coarsely chopped' => ['chopped', 'sliced'],
+      'diced' => ['chopped', 'sliced'],
+      'chopped' => ['diced', 'sliced'],
+      'shredded' => ['grated'],
+      'grated' => ['shredded'],
       'thinly sliced' => ['sliced'],
       default => [],
    };
