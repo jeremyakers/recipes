@@ -137,6 +137,13 @@ To add ingredients without comparing the other fields, switch to **Ingredients
 only**. **Whole recipe** fills empty fields and can replace instructions when
 you explicitly choose that option.
 
+For an ingredient range, the import uses the amount called for in the
+directions or the model's best choice within the range. When neither gives
+a usable choice, it starts at the lower end. The note keeps the full range.
+For example, “¼ to ⅓ cup” with “Puree ¼ cup” starts at ¼ cup. Review can
+also suggest correcting a range in the saved recipe text separately from
+adding or updating the ingredient.
+
 For a linked recipe, **1 count** means one full batch (all its servings).
 Use **1/2 count** for half a batch, or enter a specific weight or volume.
 When an import names a linked recipe without a quantity, it defaults to one

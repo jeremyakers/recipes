@@ -10,6 +10,7 @@
    const source = document.getElementById('instructions');
    const result = document.getElementById('result');
    const suggest = text => recipeTextChanges(editor, source, text);
+   const suggestIngredients = (text, lines) => recipeTextChanges(editor, source, text, lines);
    const apply = changes => changes.slice().reverse().forEach(change => change.apply());
    function equal(actual, expected) {
       if (actual !== expected)
@@ -52,6 +53,54 @@
       equal(editor.querySelector('img'), null);
       equal(editor.textContent, 'Add <img src=x>.Stir & serve.');
 
+      const lemon = {name: 'freshly squeezed lemon juice', unit: 'cups', amount: '1/4',
+         range: {min: '1/4', max: '1/3'}};
+      editor.innerHTML = '<p><b>¼ to ½ cup freshly squeezed lemon juice</b> 2 teaspoons chopped garlic</p>' +
+         '<p>Stir.</p><span data-recipe-photo contenteditable="false">photo</span>';
+      const ingredientBold = editor.querySelector('b');
+      const ingredientPhoto = editor.querySelector('[data-recipe-photo]');
+      const glyphRange = suggestIngredients('Stir.', [lemon]);
+      equal(glyphRange.length, 1);
+      equal(glyphRange[0].before.slice(glyphRange[0].beforeStart, glyphRange[0].beforeEnd), '½');
+      equal(glyphRange[0].after.slice(glyphRange[0].afterStart, glyphRange[0].afterEnd), '⅓');
+      apply(glyphRange);
+      equal(editor.innerHTML, '<p><b>¼ to ⅓ cup freshly squeezed lemon juice</b> 2 teaspoons chopped garlic</p>' +
+         '<p>Stir.</p><span data-recipe-photo="" contenteditable="false">photo</span>');
+      equal(editor.querySelector('b'), ingredientBold);
+      equal(editor.querySelector('[data-recipe-photo]'), ingredientPhoto);
+      editor.innerHTML = '<p>1¼–1½ teaspoons sugar</p>';
+      const mixed = suggestIngredients('', [{name:'sugar', unit:'tsp', amount:'1 1/4',
+         range:{min:'1 1/4', max:'1 1/3'}}]);
+      equal(mixed.length, 1);
+      apply(mixed);
+      equal(editor.textContent, '1¼–1 ⅓ teaspoons sugar');
+
+      editor.innerHTML = '<p>1/4 to 1/2 cups freshly squeezed lemon juice and stir</p>';
+      const asciiRange = suggestIngredients(
+         '1/4 through 1/3 cups freshly squeezed lemon juice then blend', [lemon]);
+      equal(asciiRange.length, 4);
+      equal(asciiRange[1].before.slice(asciiRange[1].beforeStart, asciiRange[1].beforeEnd), '1/2');
+      equal(asciiRange[1].after.slice(asciiRange[1].afterStart, asciiRange[1].afterEnd), '1/3');
+      apply(asciiRange);
+      equal(editor.innerHTML, '<p>1/4 through 1/3 cups freshly squeezed lemon juice then blend</p>');
+
+      editor.innerHTML = '<p>2 to 4 cloves garlic</p><p>Stir.</p>';
+      const countRange = suggestIngredients('Stir.', [
+         {name: 'cloves garlic', unit: 'count', amount: '3', range: {min: '2', max: '3'}},
+      ]);
+      equal(countRange.length, 1);
+      apply(countRange);
+      equal(editor.innerHTML, '<p>2 to 3 cloves garlic</p><p>Stir.</p>');
+
+      for (const text of [
+         '1/4 to 1/2 cup chopped garlic',
+         '1/4 to 1/2 teaspoon freshly squeezed lemon juice',
+         'Stir in 1/4 to 1/2 cup freshly squeezed lemon juice.',
+      ]) {
+         editor.innerHTML = `<p>${text}</p><p>Stir.</p>`;
+         equal(suggestIngredients('Stir.', [lemon]).length, 0);
+      }
+
       editor.hidden = true;
       source.value = '<p><b>1, Cut</b> teh&nbsp; onoin.</p><p>YIELD: 4 servings.</p>';
       apply(suggest('1. Cut the onion.'));
@@ -60,6 +109,14 @@
       apply(suggest('Mix.\nAdd <em>salt</em> & stir.\nServe.'));
       equal(source.value, 'Mix.\nAdd &lt;em&gt;salt&lt;/em&gt; &amp; stir.\nServe.');
       equal(suggest('Mix.\nAdd <em>salt</em> & stir.\nServe.').length, 0);
+
+      source.value = '<p><b>¼ to ½ cup freshly squeezed lemon juice</b> 2 teaspoons chopped garlic' +
+         '[[photo:0123456789abcdef0123456789abcdef]]</p><p>Stir.</p>';
+      const fallbackRange = suggestIngredients('Stir.', [lemon]);
+      equal(fallbackRange.length, 1);
+      apply(fallbackRange);
+      equal(source.value, '<p><b>¼ to ⅓ cup freshly squeezed lemon juice</b> 2 teaspoons chopped garlic' +
+         '[[photo:0123456789abcdef0123456789abcdef]]</p><p>Stir.</p>');
       result.textContent = 'PASS';
    } catch (error) {
       result.textContent = `FAIL: ${error.message}`;

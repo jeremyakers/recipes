@@ -52,7 +52,9 @@ $recipe = json_decode((string) $item['payload'], true);
 if (!is_array($recipe) || !is_array($recipe['lines'] ?? null))
    pdf_draft_error(503, 'The scanned recipe data is damaged. Re-run the scan job.');
 
-$recipe['lines'] = array_map('recipe_estimate_pinch', $recipe['lines']);
+$instructions = is_string($recipe['instructions'] ?? null) ? $recipe['instructions'] : '';
+$recipe['lines'] = array_map(static fn($line) => recipe_estimate_pinch(recipe_extract_range($line, $instructions)),
+   $recipe['lines']);
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: private, no-store');
 header('X-Content-Type-Options: nosniff');

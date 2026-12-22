@@ -4,6 +4,12 @@
    const numbered = /^\d+[.,):]\s*/;
    const note = /^(?:yield|notes?|tips?|servings?)\b/i;
    const space = /^\s$/;
+   const fractions = {
+      '1/4': '¼', '1/2': '½', '3/4': '¾', '1/3': '⅓', '2/3': '⅔',
+      '1/5': '⅕', '2/5': '⅖', '3/5': '⅗', '4/5': '⅘',
+      '1/6': '⅙', '5/6': '⅚', '1/8': '⅛', '3/8': '⅜', '5/8': '⅝', '7/8': '⅞',
+   };
+   const asciiFractions = Object.fromEntries(Object.entries(fractions).map(([ascii, glyph]) => [glyph, ascii]));
 
    // Retain the source location of each character while ignoring line padding and
    // treating runs of whitespace (including nonbreaking spaces) as one space.
@@ -190,19 +196,54 @@
          start - from + prefix.length, end - from + prefix.length];
    }
 
-   function recipeTextChanges(editor, source, incoming) {
+   function recipeTextChanges(editor, source, incoming, ingredientLines = []) {
       if (typeof incoming !== 'string') return [];
       const imported = incoming.replace(photo, '').split(/\r\n?|\n/)
          .map(line => line.trim().replace(/\s+/g, ' ')).filter(Boolean);
-      if (!imported.length) return [];
+      const ranges = ingredientLines.filter(line => line?.range);
+      if (!imported.length && !ranges.length) return [];
       const rich = editor && !editor.hidden ? editor : null;
       const field = rich || source;
       const doc = field.ownerDocument;
       const {lines, markup} = recipeLines(rich, source, doc);
-      if (lines.map(line => line.text).join(' ') === imported.join(' ')) return [];
+      if (lines.map(line => line.text).join(' ') === imported.join(' ')) {
+         if (!ranges.length || !lines.length) return [];
+         imported.length = 0; // Only compare quantities, not line wrapping.
+      }
       const changes = [];
       const escapeText = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
       const notify = () => field.dispatchEvent(new Event('input', {bubbles: true}));
+
+      function ingredientRange(line) {
+         if (!ranges.length) return null;
+         const literal = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+         const glyphs = Object.values(fractions).join('');
+         const number = `(?:(?:\\d+ )?\\d+/\\d+|(?:\\d+ ?)?[${glyphs}]|\\d+(?:\\.\\d+)?|\\.\\d+)`;
+         const validNumber = new RegExp(`^${number}$`);
+         const value = text => text.replace(/(\d*)\s*([¼½¾⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞])/u,
+            (_, whole, glyph) => (whole ? whole + ' ' : '') + asciiFractions[glyph]);
+         const units = {cups: 'cups?', tbs: '(?:tbs|tbsp|tablespoons?)', tsp: '(?:tsp|teaspoons?)',
+            lbs: '(?:lbs?|pounds?)', oz: '(?:oz|ounces?)', g: '(?:g|grams?)', count: ''};
+         for (const ingredient of ranges) {
+            const range = ingredient?.range;
+            if (typeof ingredient?.name !== 'string' || typeof ingredient?.unit !== 'string' ||
+                typeof range?.min !== 'string' || typeof range?.max !== 'string') continue;
+            const min = value(range.min);
+            const max = value(range.max);
+            if (!validNumber.test(min) || !validNumber.test(max)) continue;
+            const name = ingredient.name.trim().replace(/\s+/g, ' ');
+            const unit = units[ingredient.unit];
+            if (!name || typeof unit !== 'string') continue;
+            const unitPattern = unit ? unit + ' ' : '';
+            const match = line.text.match(new RegExp(
+               `^(${number})( to | ?[-–—] ?)(${number}) ${unitPattern}${literal(name)}(?=$|[,;]| \\p{N}| and | then )`, 'iu'));
+            if (!match || value(match[1]) !== min || value(match[3]) === max) continue;
+            const replacement = asciiFractions[match[3].at(-1)] ? max.replace(/(\d+\/\d+)$/, f => fractions[f] || f) : max;
+            const start = match[1].length + match[2].length;
+            return {start, end: start + match[3].length, replacement};
+         }
+         return null;
+      }
 
       function addChange(label, beforeText, start, end, afterText, nextStart, nextEnd, apply) {
          const [before, beforeStart, beforeEnd] = preview(beforeText, start, end);
@@ -268,9 +309,40 @@
       }
 
       if (!lines.length) {
+         if (!imported.length) return [];
          const text = imported.join('\n');
          addChange('Add instructions', '', 0, 0, text, 0, text.length, insert(null, imported));
          return changes;
+      }
+
+      function updateLine(line, i, after) {
+         const range = ingredientRange(line);
+         const edits = [];
+         if (range) {
+            const afterText = line.text.slice(0, range.start) + range.replacement + line.text.slice(range.end);
+            edits.push({label: 'Ingredient range', start: range.start, end: range.end,
+               afterText, nextStart: range.start, nextEnd: range.start + range.replacement.length,
+               replaceStart: range.start, replaceEnd: range.end, replacement: range.replacement});
+         }
+         if (after !== undefined) {
+            textEdits(line.text, after, (start, end, nextStart, nextEnd) => {
+               if (range && (start < range.end && end > range.start ||
+                   start === end && start >= range.start && start <= range.end)) return;
+               const beforePart = line.text.slice(start, end);
+               const afterPart = after.slice(nextStart, nextEnd);
+               if (beforePart === afterPart) return;
+               const [first, last] = sameEdges(beforePart, afterPart);
+               const step = after.match(/^\s*(\d+)[.,:)]?\s+/)?.[1];
+               edits.push({label: step ? `Step ${step}` : `Instruction ${i + 1}`, start, end,
+                  afterText: after, nextStart, nextEnd, replaceStart: start + first, replaceEnd: end - last,
+                  replacement: afterPart.slice(first, afterPart.length - last)});
+            });
+         }
+         edits.sort((a, b) => a.start - b.start);
+         for (const edit of edits) {
+            addChange(edit.label, line.text, edit.start, edit.end, edit.afterText, edit.nextStart, edit.nextEnd,
+               () => replace(line, edit.replaceStart, edit.replaceEnd, edit.replacement));
+         }
       }
 
       const pairs = align(lines.map(line => lineInfo(line.text)), imported.map(lineInfo),
@@ -279,23 +351,13 @@
       let savedAt = 0;
       for (const [i, j] of [...pairs, [lines.length, imported.length]]) {
          const beforeLine = lines[i < lines.length ? i : pairs.length ? savedAt : lines.length];
+         if (i < lines.length) while (savedAt < i) updateLine(lines[savedAt], savedAt++);
          while (importedAt < j) {
             const text = imported[importedAt++];
             addChange('Add step', '', 0, 0, text, 0, text.length, insert(beforeLine, [text]));
          }
-         if (i < lines.length) {
-            const line = lines[i];
-            const after = imported[j];
-            textEdits(line.text, after, (start, end, nextStart, nextEnd) => {
-               const beforePart = line.text.slice(start, end);
-               const afterPart = after.slice(nextStart, nextEnd);
-               if (beforePart === afterPart) return;
-               const [first, last] = sameEdges(beforePart, afterPart);
-               const step = after.match(/^\s*(\d+)[.,:)]?\s+/)?.[1];
-               addChange(step ? `Step ${step}` : `Instruction ${i + 1}`, line.text, start, end, after, nextStart, nextEnd,
-                  () => replace(line, start + first, end - last, afterPart.slice(first, afterPart.length - last)));
-            });
-         }
+         if (i === lines.length) while (savedAt < i) updateLine(lines[savedAt], savedAt++);
+         if (i < lines.length) updateLine(lines[i], i, imported[j]);
          savedAt = i + 1;
          importedAt = j + 1;
       }

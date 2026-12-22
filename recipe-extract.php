@@ -17,6 +17,7 @@ function extract_recipe(string $endpoint, string $text, array $images, array $in
    $properties = array_fill_keys(RECIPE_EXTRACT_FIELDS, $string);
    $properties['category']['enum'] = $categoryNames;
    $lineProperties = array_fill_keys(RECIPE_EXTRACT_LINE_FIELDS, $string);
+   $lineProperties['suggested_amount'] = $string;
    $lineProperties['handwritten'] = $string;
    $lineProperties['preparation'] = ['type'=>'string', 'enum'=>[
       '', 'whole', 'sliced', 'thinly sliced', 'pieces', 'chopped', 'finely chopped',
@@ -40,6 +41,7 @@ If there is a written ingredient list, use it as the authority for ingredients a
 Transcribe each source ingredient name with all variety, color, and other identity words included in the name, not in comment. Do not substitute another food, change named dips, or substitute a canned version. Move only size, count descriptors, and preparation to the comment. For example: "2 large red bell peppers" is name "red bell peppers", comment "large"; "1 pint cherry tomatoes" is name "cherry tomatoes"; "small white mushrooms, trimmed" is name "white mushrooms", comment "small, trimmed"; "peeled carrots" is name "carrots", comment "peeled"; "cauliflowerettes" is name "cauliflower", comment "florets".
 In each line's separate preparation field, give the ingredient's physical form when measured (or as called for if unmeasured) as a short lowercase phrase such as "whole", "sliced", or "finely chopped"; use "" when unsure. Keep the name, comment, and handwritten fields as described here. Use the ingredient wording, directions, and recipe context, including relevant images of the ingredient or measuring step. Distinguish a cut made before measuring from a cut done later: "1 cup diced carrots" is "diced", but carrots measured whole and diced afterward are "whole". A serving photo may support the recipe context, but what is shown sliced or otherwise cut on a finished plate does not by itself establish how it was measured. For a raw vegetable platter, infer "whole" for small, bite-sized ingredients called for trimmed but not directed to be cut into pieces; trimming alone does not mean slicing.
 Keep amounts as written without scaling servings or rounding; write fractions with a slash. Map equivalent units to oz, g, tsp, tbs, cups, lbs, or count. Convert US pints to cups (1 US pint = 2 cups). If both pound weight and count are listed for produce, even if the weight is approximate or in parentheses, use the pound weight and put the original count in comment. For example "3 medium onions (about 2 pounds)" is amount "2", unit "lbs", comment "about 2 pounds; 3 medium onions". Otherwise use count for an explicitly numbered ingredient without a measuring unit, including whole items such as "2 eggs" or "1 beaten egg": "1 beaten egg" is amount "1", unit "count", comment "beaten"; only an ingredient with no number at all leaves unit blank. For an unsupported measure, leave unit blank and preserve the original measure in comment. Put nonnumeric directions such as "to taste" in comment, leaving amount and unit blank.
+For every ingredient quantity range, preserve both endpoints in amount (e.g. "1/4 to 1/3") and the unit separately. In suggested_amount give one number or slash fraction within that range. Prefer the starting amount called for by the directions, otherwise choose the most reasonable amount for the recipe, using whole items where appropriate. For example, if the list says "1/4 to 1/3 cup lemon juice" and the directions say to puree 1/4 cup and then add more to taste, return amount "1/4 to 1/3" and suggested_amount "1/4". Never use another ingredient's quantity. For non-range lines leave suggested_amount empty.
 Photos may carry handwritten margin notes: quantities or fractions written in pen or pencil beside the ingredient lines, clearly distinguishable from the recipe's own text, or similar reader annotations in text. Margin quantities are annotations, not the recipe amounts: amount and unit keep only the recipe's printed body quantity, never a margin note, and never a blend, sum, doubling, or scaling of a body quantity with a margin note. Record each clear handwritten margin quantity in that line's handwritten field exactly as it is written (fractions with a slash), without converting, scaling, or merging it with the body quantity; leave handwritten empty for every line without a clear margin note. When a marking is faint, ambiguous, or only resembles a quantity, do not invent a number: leave handwritten empty. Read handwritten digits and small fractions carefully, stroke by stroke, examining the numerator and denominator separately before writing the quantity. A recipe that is itself handwritten, or recipe text without any annotations, has no margin notes: transcribe its quantities normally into amount and unit so it stays usable.
 Use "whole" rather than "raw" for intact produce measured before cutting. Put trimming and peeling in comment, not preparation. Do not label liquids, powders, seasonings or named subrecipes whole.
 For a pinch or numbered pinches, leave amount and unit empty and start the comment with the original measure (e.g. "pinch, freshly ground" or "2 pinches"). Do not convert pinches yourself.
@@ -183,13 +185,161 @@ function recipe_extract_result(string $response, array $categories): array
             throw new RuntimeException($error);
          $line[$field] = trim($row->$field);
       }
+      $line['suggested_amount'] = is_string($row->suggested_amount ?? null) ? trim($row->suggested_amount) : '';
       $line['handwritten'] = is_string($row->handwritten ?? null) ? trim($row->handwritten) : '';
       $line['preparation'] = is_string($row->preparation ?? null) ? trim($row->preparation) : '';
       if (!in_array($line['unit'], RECIPE_EXTRACT_UNITS, true))
          throw new RuntimeException($error);
-      $result['lines'][] = recipe_estimate_pinch($line);
+      $result['lines'][] = recipe_estimate_pinch(recipe_extract_range($line, $result['instructions']));
    }
    return $result;
+}
+
+// Convert the common printed fractions to the slash form used by the editor.
+// Keep a mixed number's whole part separate: "1½" means "1 1/2", not 11/2.
+function recipe_extract_fraction_text(string $value): string
+{
+   $value = preg_replace('/(?<=\d)(?=[¼½¾⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞])/u', ' ', $value) ?? $value;
+   return strtr($value, ['⁄'=>'/', '¼'=>'1/4', '½'=>'1/2', '¾'=>'3/4', '⅓'=>'1/3',
+      '⅔'=>'2/3', '⅕'=>'1/5', '⅖'=>'2/5', '⅗'=>'3/5', '⅘'=>'4/5', '⅙'=>'1/6', '⅚'=>'5/6',
+      '⅛'=>'1/8', '⅜'=>'3/8', '⅝'=>'5/8', '⅞'=>'7/8']);
+}
+
+function recipe_extract_number_pattern(): string
+{
+   return '(?:\d+\s+\d+\s*/\s*\d+|\d+\s*/\s*\d+|\d+(?:\.\d*)?|\.\d+)';
+}
+
+// Returns canonical display text and a numeric value for one positive amount.
+function recipe_extract_amount_number(string $value): ?array
+{
+   $value = trim(preg_replace('/\s+/u', ' ', recipe_extract_fraction_text($value)) ?? $value);
+   if (preg_match('~\A(?:(\d+)\s+)?(\d+)\s*/\s*(\d+)\z~', $value, $parts) === 1) {
+      $whole = $parts[1] ?? '';
+      $denominator = (float) $parts[3];
+      if ($denominator <= 0)
+         return null;
+      $number = (float) $whole + (float) $parts[2] / $denominator;
+      $text = ($whole !== '' ? $whole . ' ' : '') . $parts[2] . '/' . $parts[3];
+   } elseif (preg_match('~\A(?:\d+(?:\.\d*)?|\.\d+)\z~', $value) === 1) {
+      $number = (float) $value;
+      $text = $value;
+   } else {
+      return null;
+   }
+   return is_finite($number) ? ['text'=>$text, 'value'=>$number] : null;
+}
+
+function recipe_extract_range_values(string $min, string $max): ?array
+{
+   $low = recipe_extract_amount_number($min);
+   $high = recipe_extract_amount_number($max);
+   if (!$low || !$high || $low['value'] <= 0 || $high['value'] <= $low['value'])
+      return null;
+   return ['min'=>$low['text'], 'max'=>$high['text'],
+      'minValue'=>$low['value'], 'maxValue'=>$high['value']];
+}
+
+function recipe_extract_parse_range(string $amount): ?array
+{
+   $number = recipe_extract_number_pattern();
+   $amount = recipe_extract_fraction_text(trim($amount));
+   if (preg_match('~\A(' . $number . ')\s*(?:to|[-–—])\s*(' . $number . ')\z~iu',
+      $amount, $parts) !== 1)
+      return null;
+   return recipe_extract_range_values($parts[1], $parts[2]);
+}
+
+function recipe_extract_range_choice(string $amount, array $range): ?string
+{
+   $number = recipe_extract_amount_number(trim($amount));
+   if (!$number || $number['value'] <= 0 || $number['value'] < $range['minValue']
+      || $number['value'] > $range['maxValue'])
+      return null;
+   return $number['text'];
+}
+
+// Find an explicit quantity attached to this ingredient, not a quantity that
+// merely appears elsewhere in the directions. Multiple different mentions are
+// ambiguous and defer to the model's structured suggestion.
+function recipe_extract_instruction_amount(array $line, string $instructions, array $range): ?string
+{
+   if ($instructions === '')
+      return null;
+   $unitPatterns = [
+      'oz'=>'(?:oz\.?|ounces?)', 'g'=>'(?:g\.?|grams?)',
+      'tsp'=>'(?:tsp\.?|teaspoons?)', 'tbs'=>'(?:tbs\.?|tbsp\.?|tablespoons?)',
+      'cups'=>'(?:cups?)', 'lbs'=>'(?:lbs?\.?|pounds?)',
+   ];
+   $unit = $line['unit'];
+   if ($unit !== 'count' && !isset($unitPatterns[$unit]))
+      return null;
+
+   $name = trim(preg_replace('/\s+/u', ' ', $line['name']) ?? $line['name']);
+   $aliases = [$name];
+   foreach (['freshly squeezed', 'fresh'] as $prefix) {
+      if (preg_match('~\A' . preg_quote($prefix, '~') . '\s+(.+)\z~i', $name, $parts) === 1)
+         $aliases[] = $parts[1];
+   }
+   $aliases[] = recipe_extract_name_key($name);
+   $text = recipe_extract_fraction_text($instructions);
+   $number = recipe_extract_number_pattern();
+   $measure = $unit === 'count' ? '' : '\s*(?:' . $unitPatterns[$unit] . ')';
+   $choices = [];
+   foreach (array_unique($aliases) as $alias) {
+      $words = array_map(static fn($word) => preg_quote($word, '~'), explode(' ', $alias));
+      $alias = implode('\s+', $words);
+      $pattern = '~(?<![\pL\pN/])(' . $number . ')' . $measure
+         . '(?:\s+of)?\s+' . $alias . '(?![\pL])~iu';
+      if (preg_match_all($pattern, $text, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE) === false)
+         continue;
+      foreach ($matches as $match) {
+         $amount = $match[1][0];
+         $offset = $match[1][1];
+         // Neither endpoint of a repeated range is a separate instruction choice.
+         if (preg_match('~\A\s*(?:to|[-–—])~iu', substr($text, $offset + strlen($amount))) === 1
+            || preg_match('~(?:\bto|[-–—])\s*\z~iu', substr($text, 0, $offset)) === 1)
+            continue;
+         $choice = recipe_extract_range_choice($amount, $range);
+         if ($choice === null)
+            continue;
+         $value = recipe_extract_amount_number($choice);
+         $choices[sprintf('%.12F', $value['value'])] = $choice;
+      }
+   }
+   return count($choices) === 1 ? reset($choices) : null;
+}
+
+// Normalize a source range once, retaining its endpoints for editor review.
+// Existing valid choices are stable when an old PDF draft is reopened.
+function recipe_extract_range(array $line, string $instructions = ''): array
+{
+   $suggested = is_string($line['suggested_amount'] ?? null) ? trim($line['suggested_amount']) : '';
+   unset($line['suggested_amount']);
+   $range = is_string($line['amount'] ?? null) ? recipe_extract_parse_range($line['amount']) : null;
+   $sourceRange = $range !== null;
+   if (!$range && is_array($line['range'] ?? null)
+      && is_string($line['range']['min'] ?? null) && is_string($line['range']['max'] ?? null))
+      $range = recipe_extract_range_values($line['range']['min'], $line['range']['max']);
+   if (!$range || !is_string($line['unit'] ?? null)
+      || !in_array($line['unit'], RECIPE_EXTRACT_UNITS, true) || $line['unit'] === '')
+      return $line;
+
+   if ($sourceRange || recipe_extract_range_choice((string) ($line['amount'] ?? ''), $range) === null) {
+      $choice = recipe_extract_instruction_amount($line, $instructions, $range)
+         ?? recipe_extract_range_choice($suggested, $range)
+         ?? $range['min'];
+      $line['amount'] = $choice;
+   }
+   $line['range'] = ['min'=>$range['min'], 'max'=>$range['max']];
+   $labels = ['count'=>''];
+   if ($range['maxValue'] <= 1) $labels += ['cups'=>'cup', 'lbs'=>'lb'];
+   $unit = $labels[$line['unit']] ?? $line['unit'];
+   $note = 'Range: ' . $range['min'] . ' to ' . $range['max'] . ($unit !== '' ? ' ' . $unit : '');
+   $comment = is_string($line['comment'] ?? null) ? trim($line['comment']) : '';
+   if (!str_contains($comment, $note))
+      $line['comment'] = ($comment === '' ? '' : $comment . ' — ') . $note;
+   return $line;
 }
 
 function recipe_estimate_pinch(array $line): array

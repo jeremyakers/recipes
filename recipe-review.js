@@ -108,8 +108,8 @@
                after: option.text, apply: () => setCategory(option.value)});
 
          const instructions = clean(recipe.instructions);
-         const textChanges = instructions ? window.recipeTextChanges(editor, source, instructions)
-            .map(change => ({...change, text: true})) : [];
+         const textChanges = window.recipeTextChanges(editor, source, instructions, recipe.lines)
+            .map(change => ({...change, text: true}));
          const photos = images.filter(image => !image.dispatched).map(image => ({
             label: image.label, before: 'Not attached', after: 'Attach photo · Home only',
             image: image.url, apply: image.attach,
@@ -261,11 +261,14 @@
             if (measure.assumed && (current || unit.value)) continue;
             const sameAmount = Math.abs(ingredientAmount(current) - measure.number) < 0.000001;
             const sameUnit = unit.value === measure.unitId;
-            if (sameAmount && sameUnit) continue;
+            const rangeNote = line.range && measure.comment.split(' — ').find(part => part.startsWith('Range: '));
+            const addRange = rangeNote && !details.note.includes(rangeNote);
+            if (sameAmount && sameUnit && !addRange) continue;
             // Do not overwrite a partially entered measure to fill its other field.
             if ((!current && unit.value && !sameUnit) || (current && !unit.value && !sameAmount)) continue;
             const rowName = row.querySelector('[data-ingredient-name]').value.trim();
-            suggestions.push({label: `${rowName} — change amount`, ingredient: true, saved: resolveIngredientName(rowName), inRecipe: true,
+            const action = sameAmount && sameUnit ? 'add range note' : addRange ? 'change amount and add range' : 'change amount';
+            suggestions.push({label: `${rowName} — ${action}`, ingredient: true, saved: resolveIngredientName(rowName), inRecipe: !addRange,
                current: [rowDetails(row)], imported, target: row, apply() {
                   if (unknown.checked) {
                      unknown.checked = false;
@@ -273,10 +276,11 @@
                   }
                   if (!sameAmount) amount.value = measure.amount;
                   if (!sameUnit) unit.value = measure.unitId;
-                  if (measure.assumed) {
+                  if (measure.assumed || addRange) {
                      const note = row.querySelector('[data-ingredient-comment]');
-                     if (!note.value.includes('Assumed full batch'))
-                        note.value = [note.value.trim(), 'Assumed full batch'].filter(Boolean).join(' — ');
+                     const extra = measure.assumed ? 'Assumed full batch' : rangeNote;
+                     if (!note.value.includes(extra))
+                        note.value = [note.value.trim(), extra].filter(Boolean).join(' — ');
                   }
                }});
          }
@@ -403,7 +407,8 @@
       }
 
       function formatMeasure(amount, unit) {
-         if (ingredientAmount(amount) === 1) unit = ({cups: 'cup', lbs: 'lb'})[unit] || unit;
+         const quantity = ingredientAmount(amount);
+         if (quantity > 0 && quantity <= 1) unit = ({cups: 'cup', lbs: 'lb'})[unit] || unit;
          return [amount, unit].filter(Boolean).join(' ');
       }
 
