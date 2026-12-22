@@ -80,6 +80,33 @@ expect_extraction($rangeLine['amount'], $savedRange['lines'][0]['amount'], 'pdf_
 expect_extraction($rangeLine['comment'], $savedRange['lines'][0]['comment'], 'pdf_save_draft retains range note');
 expect_extraction($savedRange, pdf_save_draft($savedRange), 'saving a normalized range draft is idempotent');
 
+foreach ([
+   [['name'=>'Red or green bell peppers, chopped', 'comment'=>'seeded, chopped'],
+      'Red bell peppers, chopped', 'seeded, chopped — Substitute: green bell peppers'],
+   [['name'=>'Fresh cilantro or fresh flat-leaf parsley, chopped', 'comment'=>'chopped'],
+      'Fresh cilantro, chopped', 'chopped — Substitute: fresh flat-leaf parsley'],
+   [['name'=>'Salt and pepper', 'comment'=>''], 'Salt and pepper', ''],
+   [['name'=>'Butter or olive oil', 'comment'=>'softened'], 'Butter', 'softened — Substitute: olive oil'],
+   [['name'=>'half or whole', 'comment'=>''], 'half or whole', ''],
+   [['name'=>'salt or to taste', 'comment'=>''], 'salt or to taste', ''],
+   [['name'=>'chopped or sliced onions', 'comment'=>''], 'chopped or sliced onions', ''],
+   [['name'=>'Butter', 'comment'=>'Substitute: oil'], 'Butter', 'Substitute: oil'],
+] as [$input, $name, $comment]) {
+   $alt = recipe_extract_alternative($input);
+   expect_extraction([$name, $comment], [$alt['name'], $alt['comment']], 'alternative ' . $input['name']);
+   expect_extraction($alt, recipe_extract_alternative($alt), 'alternative is stable ' . $input['name']);
+}
+$choiceDraft = $draft;
+$choiceDraft['lines'] = [['name'=>'fresh cilantro or fresh flat-leaf parsley', 'amount'=>'1/4 to 1/2',
+   'suggested_amount'=>'1/2', 'unit'=>'cups', 'comment'=>'finely chopped', 'preparation'=>'finely chopped',
+   'handwritten'=>'3/4']];
+$choice = pdf_save_draft(recipe_extract_result(extraction_reply($choiceDraft), $categories))['lines'][0];
+expect_extraction(['fresh cilantro','1/2','cups','finely chopped','3/4'],
+   [$choice['name'],$choice['amount'],$choice['unit'],$choice['preparation'],$choice['handwritten']],
+   'one chosen ingredient with its original preparation and margin note');
+expect_extraction('finely chopped — Substitute: fresh flat-leaf parsley — Range: 1/4 to 1/2 cup',
+   $choice['comment'], 'keep both substitute and range in a saved PDF proposal');
+
 $modelRange = recipe_extract_range(['name' => 'lemon juice', 'amount' => '1/4–1/3', 'unit' => 'cups',
    'comment' => 'divided', 'suggested_amount' => '1/3']);
 expect_extraction('1/3', $modelRange['amount'], 'valid model choice is used without a clear instruction amount');

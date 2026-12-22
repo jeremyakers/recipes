@@ -144,6 +144,11 @@ For example, “¼ to ⅓ cup” with “Puree ¼ cup” starts at ¼ cup. Revie
 also suggest correcting a range in the saved recipe text separately from
 adding or updating the ingredient.
 
+When the recipe offers a choice, the importer uses one ingredient for
+nutrition and lists the other as a substitute in the note. For example,
+“red or green bell peppers” can become red bell peppers with the note
+“Substitute: green bell peppers.” The recipe text keeps both options.
+
 For a linked recipe, **1 count** means one full batch (all its servings).
 Use **1/2 count** for half a batch, or enter a specific weight or volume.
 When an import names a linked recipe without a quantity, it defaults to one

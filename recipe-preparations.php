@@ -48,6 +48,8 @@ function prepared_food(array $raw, string $form): array
       // These raw foods have household measures but no cut on the portion.
       // Don't promote unrelated products or an ambiguous whole-item weight.
       $source = match (strtolower($raw['description'] ?? '')) {
+         'coriander (cilantro) leaves, raw' => in_array($form, ['chopped','finely chopped','coarsely chopped','minced'], true)
+            ? 'raw cilantro leaves' : null,
          'lemon peel, raw' => $form === 'grated' ? 'raw lemon peel' : null,
          'garlic, raw' => in_array($form, ['chopped','finely chopped','coarsely chopped','diced','minced'], true)
             ? 'raw garlic' : null,
@@ -79,6 +81,20 @@ function preparation_catalog(array $queries, array $ids = []): array
       // The literal freshly squeezed entry lacks a cup weight.
       if (!$form && preg_match('/^(?:freshly |fresh )?squeezed lemon juice$/i', $base))
          $searches[$i] = 'lemon juice raw';
+      // Search USDA for the chosen food, not a branded dish containing it.
+      if (in_array($form, ['', 'raw', 'chopped', 'finely chopped', 'coarsely chopped', 'diced', 'minced', 'sliced'], true)) {
+         $alias = null;
+         if (preg_match('/^(?:fresh )?(red|green|yellow|orange) bell peppers?$/i', $base, $color))
+            $alias = 'peppers sweet ' . strtolower($color[1]) . ' raw';
+         elseif (preg_match('/^(?:fresh )?cilantro(?: leaves)?$/i', $base))
+            $alias = 'coriander leaves raw';
+         elseif (preg_match('/^(?:fresh )?(?:flat[- ]leaf )?parsley$/i', $base))
+            $alias = 'parsley fresh';
+         if ($alias) {
+            $base = $alias;
+            if (!$form || $form === 'raw') $searches[$i] = $alias;
+         }
+      }
       if (!$form || in_array($form, ['cooked','uncooked','raw','baked','boiled','roasted','steamed'], true)) continue;
       // The generic chopped apple portion falls outside the variety-heavy
       // shortlist. Include it without replacing peeled or named varieties.

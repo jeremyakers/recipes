@@ -217,8 +217,13 @@ function usda_catalog_with_coverage(array $queries, array $ids): array
    $garlicFoundation = ['fdcId'=>15, 'description'=>'Garlic, raw', 'dataType'=>'Foundation'];
    $garlicInOil = ['fdcId'=>16, 'description'=>'CHOPPED GARLIC', 'dataType'=>'Branded',
       'servingSize'=>5, 'servingSizeUnit'=>'g', 'householdServingFullText'=>'1 tsp'];
+   $red = ['fdcId'=>17, 'description'=>'Peppers, sweet, red, raw', 'dataType'=>'SR Legacy',
+      'foodPortions'=>[['amount'=>1, 'gramWeight'=>149, 'modifier'=>'cup, chopped']]];
+   $cilantro = ['fdcId'=>18, 'description'=>'Coriander (cilantro) leaves, raw', 'dataType'=>'SR Legacy',
+      'foodPortions'=>[['amount'=>1, 'gramWeight'=>16, 'modifier'=>'cup']]];
    return ['foods'=>[1=>$onion, 2=>$brand, 3=>$exact, 4=>$related, 10=>$lemonJuice, 11=>$freshSqueezed,
-      12=>$lemonPeel, 13=>$lemonFlesh, 14=>$garlicRaw, 15=>$garlicFoundation, 16=>$garlicInOil],
+      12=>$lemonPeel, 13=>$lemonFlesh, 14=>$garlicRaw, 15=>$garlicFoundation, 16=>$garlicInOil,
+      17=>$red, 18=>$cilantro],
       'results'=>array_map(static fn($q) => match ($q) {
       'scallions raw' => [$onion],
       'scallions', 'scallion cream cheese' => [$brand],
@@ -229,6 +234,8 @@ function usda_catalog_with_coverage(array $queries, array $ids): array
       'lemon peel raw' => [$lemonPeel, $lemonFlesh],
       'Garlic, chopped' => [$garlicInOil],
       'garlic raw' => [$garlicFoundation, $garlicRaw],
+      'peppers sweet red raw' => [$red],
+      'coriander leaves raw' => [$cilantro],
       default => [],
    }, $queries)];
 }
@@ -260,4 +267,9 @@ $draft = ['lines' => [
 ]];
 expect_preparation(['freshly squeezed lemon juice', 'Lemon zest, grated', 'Garlic, chopped'],
    array_column(prepared_recipe($draft, [])['lines'], 'name'), 'aliases never rename the ingredient');
+$choices = preparation_catalog(['Red bell peppers, chopped', 'Fresh cilantro, chopped', 'Dried cilantro']);
+expect_preparation([[17],[18],[]], array_map(static fn($rows) => array_column($rows, 'fdcId'),
+   $choices['results']), 'find the selected fresh ingredients without changing dried cilantro');
+expect_preparation('Estimated 16 g/cup from raw cilantro leaves · 0/5 nutrients',
+   $choices['results'][1][0]['coverage'], 'flag the generic leaf weight');
 echo "Preparation tests passed.\n";

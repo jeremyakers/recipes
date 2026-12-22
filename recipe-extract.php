@@ -40,6 +40,7 @@ For each nutrition field separately (calories, carbs, fat, protein, fiber, ed), 
 If there is a written ingredient list, use it as the authority for ingredients and read all of its columns. If there is no list, infer ingredients the directions explicitly call for, including dips, dressings, toppings and garnishes served with the dish. Do not include equipment or discarded cooking aids such as blanching water or an ice bath. Do not turn cut dimensions, cook times, or yields into ingredient quantities. Keep named dips and dressings as written with any page references in comment; leave amount and unit blank when unmeasured.
 Transcribe each source ingredient name with all variety, color, and other identity words included in the name, not in comment. Do not substitute another food, change named dips, or substitute a canned version. Move only size, count descriptors, and preparation to the comment. For example: "2 large red bell peppers" is name "red bell peppers", comment "large"; "1 pint cherry tomatoes" is name "cherry tomatoes"; "small white mushrooms, trimmed" is name "white mushrooms", comment "small, trimmed"; "peeled carrots" is name "carrots", comment "peeled"; "cauliflowerettes" is name "cauliflower", comment "florets".
 In each line's separate preparation field, give the ingredient's physical form when measured (or as called for if unmeasured) as a short lowercase phrase such as "whole", "sliced", or "finely chopped"; use "" when unsure. Keep the name, comment, and handwritten fields as described here. Use the ingredient wording, directions, and recipe context, including relevant images of the ingredient or measuring step. Distinguish a cut made before measuring from a cut done later: "1 cup diced carrots" is "diced", but carrots measured whole and diced afterward are "whole". A serving photo may support the recipe context, but what is shown sliced or otherwise cut on a finished plate does not by itself establish how it was measured. For a raw vegetable platter, infer "whole" for small, bite-sized ingredients called for trimmed but not directed to be cut into pieces; trimming alone does not mean slicing.
+When the source offers a choice of ingredients, choose one complete ingredient based on the recipe, otherwise the first listed. Keep the quantity and preparation. Put the other options in the same line's comment after any existing notes, using "Substitute: ...". For "red or green bell peppers" use name "red bell peppers" and note "Substitute: green bell peppers". For "fresh cilantro or fresh flat-leaf parsley" use name "fresh cilantro" and note "Substitute: fresh flat-leaf parsley". Never add a separate row for a substitute, invent alternatives, or drop required ingredients joined by "and".
 Keep amounts as written without scaling servings or rounding; write fractions with a slash. Map equivalent units to oz, g, tsp, tbs, cups, lbs, or count. Convert US pints to cups (1 US pint = 2 cups). If both pound weight and count are listed for produce, even if the weight is approximate or in parentheses, use the pound weight and put the original count in comment. For example "3 medium onions (about 2 pounds)" is amount "2", unit "lbs", comment "about 2 pounds; 3 medium onions". Otherwise use count for an explicitly numbered ingredient without a measuring unit, including whole items such as "2 eggs" or "1 beaten egg": "1 beaten egg" is amount "1", unit "count", comment "beaten"; only an ingredient with no number at all leaves unit blank. For an unsupported measure, leave unit blank and preserve the original measure in comment. Put nonnumeric directions such as "to taste" in comment, leaving amount and unit blank.
 For every ingredient quantity range, preserve both endpoints in amount (e.g. "1/4 to 1/3") and the unit separately. In suggested_amount give one number or slash fraction within that range. Prefer the starting amount called for by the directions, otherwise choose the most reasonable amount for the recipe, using whole items where appropriate. For example, if the list says "1/4 to 1/3 cup lemon juice" and the directions say to puree 1/4 cup and then add more to taste, return amount "1/4 to 1/3" and suggested_amount "1/4". Never use another ingredient's quantity. For non-range lines leave suggested_amount empty.
 Photos may carry handwritten margin notes: quantities or fractions written in pen or pencil beside the ingredient lines, clearly distinguishable from the recipe's own text, or similar reader annotations in text. Margin quantities are annotations, not the recipe amounts: amount and unit keep only the recipe's printed body quantity, never a margin note, and never a blend, sum, doubling, or scaling of a body quantity with a margin note. Record each clear handwritten margin quantity in that line's handwritten field exactly as it is written (fractions with a slash), without converting, scaling, or merging it with the body quantity; leave handwritten empty for every line without a clear margin note. When a marking is faint, ambiguous, or only resembles a quantity, do not invent a number: leave handwritten empty. Read handwritten digits and small fractions carefully, stroke by stroke, examining the numerator and denominator separately before writing the quantity. A recipe that is itself handwritten, or recipe text without any annotations, has no margin notes: transcribe its quantities normally into amount and unit so it stays usable.
@@ -190,7 +191,7 @@ function recipe_extract_result(string $response, array $categories): array
       $line['preparation'] = is_string($row->preparation ?? null) ? trim($row->preparation) : '';
       if (!in_array($line['unit'], RECIPE_EXTRACT_UNITS, true))
          throw new RuntimeException($error);
-      $result['lines'][] = recipe_estimate_pinch(recipe_extract_range($line, $result['instructions']));
+      $result['lines'][] = recipe_estimate_pinch(recipe_extract_range(recipe_extract_alternative($line), $result['instructions']));
    }
    return $result;
 }
@@ -308,6 +309,33 @@ function recipe_extract_instruction_amount(array $line, string $instructions, ar
       }
    }
    return count($choices) === 1 ? reset($choices) : null;
+}
+
+// Keep one ingredient when the name still lists explicit "A or B" alternatives,
+// moving the other to the comment. Only a simple two-way "or" is handled; a
+// leading color/state word shared by both ("red or green bell peppers") is kept.
+function recipe_extract_alternative(array $line): array
+{
+   $name = $line['name'] ?? null;
+   $comment = is_string($line['comment'] ?? null) ? trim($line['comment']) : '';
+   if (!is_string($name) || stripos($name, ' or ') === false)
+      return $line;
+   [$head, $tail] = array_pad(explode(',', $name, 2), 2, null);
+   $parts = preg_split('/\s+or\s+/i', trim($head));
+   if (count($parts) !== 2 || preg_match('~\band\b|[/()]~i', $head) || in_array('', $parts, true))
+      return $line;
+   [$first, $second] = $parts;
+   $modifiers = ['red', 'green', 'yellow', 'orange', 'white', 'black', 'purple', 'brown', 'fresh', 'dried', 'ground', 'whole', 'sweet', 'hot', 'light', 'dark', 'unsalted', 'salted'];
+   $words = preg_split('/\s+/', $second);
+   if (in_array(strtolower($first), $modifiers, true) && in_array(strtolower($words[0]), $modifiers, true) && count($words) > 1)
+      $first .= ' ' . implode(' ', array_slice($words, 1));
+   elseif (preg_match('/^(?:half|whole|more|less|chopped|sliced|diced|minced|grated)$/i', $first)
+       || preg_match('/^(?:more|less|to taste|as needed|so)\b/i', $second))
+      return $line;
+   $line['name'] = $first . ($tail !== null ? ',' . $tail : '');
+   if (stripos($comment, 'Substitute:') === false)
+      $line['comment'] = ($comment === '' ? '' : $comment . ' — ') . 'Substitute: ' . $second;
+   return $line;
 }
 
 // Normalize a source range once, retaining its endpoints for editor review.
