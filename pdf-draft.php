@@ -53,8 +53,13 @@ if (!is_array($recipe) || !is_array($recipe['lines'] ?? null))
    pdf_draft_error(503, 'The scanned recipe data is damaged. Re-run the scan job.');
 
 $instructions = is_string($recipe['instructions'] ?? null) ? $recipe['instructions'] : '';
-$recipe['lines'] = array_map(static fn($line) => recipe_estimate_pinch(recipe_extract_range(recipe_sliced_loaf(recipe_extract_alternative($line)), $instructions)),
+$recipe['lines'] = array_map(static fn($line) => recipe_estimate_pinch(recipe_extract_range(recipe_bunch_count(recipe_sliced_loaf(recipe_extract_alternative($line))), $instructions)),
    $recipe['lines']);
+// Older scans lack the complete page text until pdf-text.php rereads them. A
+// complete new scan carries its stated or estimated minutes in "time".
+$recipe['full_text'] = !empty($recipe['full_text']);
+$minutes = $recipe['estimated_minutes'] ?? ($recipe['full_text'] ? $recipe['time'] ?? null : null);
+$recipe['estimated_minutes'] = is_numeric($minutes) && $minutes > 0 ? (int) $minutes : null;
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: private, no-store');
 header('X-Content-Type-Options: nosniff');

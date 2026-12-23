@@ -18,6 +18,8 @@ $unit = $weight = 2;
 $volume = 6;
 $saved = $deleted = false;
 $errors = [];
+$itemWeight = null; // Posted value, kept when a save fails.
+$itemUnit = 2;
 $nutritionLabels = ['serving_size' => 'Serving size (g)', 'calories' => 'Calories (kcal)', 'carbs' => 'Carbs (g)',
    'fat' => 'Fat (g)', 'protein' => 'Protein (g)', 'fiber' => 'Fiber (g)'];
 
@@ -36,6 +38,12 @@ if(isset($_POST['save']))
       if($field !== 'name' && ($value !== '' && !is_numeric($value)))
          $errors['numbers'] = 'Package, conversion and nutrition values must be numbers.';
    }
+   $itemWeight = is_string($_POST['item_weight'] ?? null) ? trim($_POST['item_weight']) : null;
+   $itemUnit = (int) ($_POST['item_weight_unit'] ?? 2);
+   $itemWas = $_POST['item_weight_was'] ?? '';
+   $itemChanged = $itemWeight !== null && ($itemWeight !== $itemWas || ($itemWeight !== '' && $itemUnit !== 2));
+   if($itemChanged && $itemWeight !== '' && (!is_numeric($itemWeight) || $itemWeight < 0))
+      $errors['numbers'] = 'Package, conversion and nutrition values must be numbers.';
    $name = trim($ingredient['name']);
    $ingredient['cup_estimate'] = (float)$ingredient['ounces_cup'] > 0
       ? recipe_line_cup_estimate($_POST['cup_estimate'] ?? '') : '';
@@ -57,6 +65,30 @@ if(isset($_POST['save']))
          if($mult == 0)
             $mult = $ingredientid ? find_count_mult($ingredientid) : 0;
          $data['size'] *= (float) $mult;
+      }
+      // The weight of one item is stored as package ounces divided by items.
+      if($itemChanged)
+      {
+         $ounces = (float) $itemWeight * (float) find_unit_mult($itemUnit);
+         $sizeChanged = isset($_POST['size_was']) && ($_POST['size'] !== $_POST['size_was'] || $unit !== 2);
+         $unitsChanged = isset($_POST['units_was']) && $_POST['units'] !== $_POST['units_was'];
+         $size = (float) $data['size'];
+         $count = (float) $data['units'];
+         if(!$ounces)
+         {
+            // Clearing it removes a bare item weight, but never a priced or counted package.
+            if(!$sizeChanged && $count <= 1 && !(float) $data['cost'])
+               $data['size'] = 0;
+         }
+         elseif($sizeChanged && !$unitsChanged && $size > 0)
+            $data['units'] = $size / $ounces;
+         elseif(!$sizeChanged && !$unitsChanged && $count <= 1 && $size > 0 && (float) $data['cost'] > 0)
+            $data['units'] = $size / $ounces; // Keep the priced package; count its items.
+         elseif(!($sizeChanged && $unitsChanged))
+         {
+            $data['units'] = $count > 0 ? $count : 1;
+            $data['size'] = $ounces * $data['units'];
+         }
       }
       if((float) $data['ounces_cup'] != 0)
          $data['ounces_cup'] *= (float) find_unit_mult($weight) * (float) find_units_cup($volume);
@@ -136,8 +168,9 @@ if($ingredientid && !$deleted && !$saveFailed)
       $missing = true;
       $saved = false;
    }
-   $unit = $weight = 2;
+   $unit = $weight = $itemUnit = 2;
    $volume = 6;
+   $itemWeight = null;
    if ($ingredient && !$ingredient['serving_size'] && !$ingredient['calories']
        && !$ingredient['carbs'] && !$ingredient['fat'] && !$ingredient['protein'] && !$ingredient['fiber']) {
       foreach (['serving_size', 'calories', 'carbs', 'fat', 'protein', 'fiber'] as $field)
@@ -151,6 +184,9 @@ $linkedRecipe = $linkedId ? dbquery('SELECT name, instructions, servings, calori
 $profile = $linkedRecipe ? linked_profile($linkedRecipe) : null;
 $cupGrams = !empty($profile['cups_per_serving']) ? $profile['serving_size'] / $profile['cups_per_serving'] : null;
 $usdaAvailable = !$deleted && !$missing && !$linkedId && usda_available();
+$itemStored = !$saveFailed && !$deleted && !$missing && (float) $ingredient['size'] > 0 && (float) $ingredient['units'] > 0
+   ? (string) round($ingredient['size'] / $ingredient['units'], 4) : '';
+$itemWas = $saveFailed ? (string) ($_POST['item_weight_was'] ?? '') : $itemStored;
 ui_start($title, 'ingredients', 'ingredient.css');
 ?>
 <div class="editor ingredient-editor">
@@ -227,6 +263,8 @@ ui_start($title, 'ingredients', 'ingredient.css');
                <label class="field">Package price ($) <input type="text" inputmode="decimal" name="cost" value="<?= h($ingredient['cost']) ?>"></label>
                <label class="field">Units per package <input type="text" inputmode="decimal" name="units" value="<?= h($ingredient['units']) ?>"></label>
             </div>
+            <input type="hidden" name="size_was" value="<?= h($saveFailed ? ($_POST['size_was'] ?? '') : $ingredient['size']) ?>">
+            <input type="hidden" name="units_was" value="<?= h($saveFailed ? ($_POST['units_was'] ?? '') : $ingredient['units']) ?>">
          </details>
          <?php if (!$cupGrams) { ?>
          <input type="hidden" name="cup_estimate" data-cup-estimate value="<?= h($ingredient['cup_estimate'] ?? '') ?>">
@@ -237,7 +275,17 @@ ui_start($title, 'ingredients', 'ingredient.css');
          </p>
          <details <?= $saveFailed || isset($_GET['estimate']) ? 'open' : '' ?>>
              <summary>Weight and volume conversion</summary>
-             <p class="muted">Enter the weight of one selected volume unit, for example 4 ounces per cup.</p>
+             <?php if (!$linkedId) { ?>
+             <p class="muted">For ingredients you count, such as eggs or tortillas. A priced package keeps its size and price, and its number of items adjusts. With several units per package already set, the package size adjusts instead.</p>
+             <div class="grid">
+                <label class="field">Weight of one item <input type="text" inputmode="decimal" name="item_weight" value="<?= h($itemWeight ?? $itemStored) ?>"></label>
+                <label class="field">Item weight unit
+                   <select name="item_weight_unit"><?php print_unit_options($itemUnit, 'w'); ?></select>
+                </label>
+             </div>
+             <input type="hidden" name="item_weight_was" value="<?= h($itemWas) ?>">
+             <?php } ?>
+             <p class="muted" style="margin-top: 16px">Enter the weight of one selected volume unit, for example 4 ounces per cup.</p>
              <div class="grid">
                 <label class="field">Weight <input type="text" inputmode="decimal" name="ounces_cup" value="<?= h($ingredient['ounces_cup']) ?>" data-ingredient-nutrient="ounces_cup"></label>
                 <?php

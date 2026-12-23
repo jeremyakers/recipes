@@ -22,15 +22,15 @@
       const strong = editor.querySelector('b');
       const emphasis = editor.querySelector('em');
       const changes = suggest('1. Cut the onion.');
-      equal(changes.length, 3);
-      equal(changes[0].before.slice(changes[0].beforeStart, changes[0].beforeEnd), ',');
-      equal(changes[0].after.slice(changes[0].afterStart, changes[0].afterEnd), '.');
-      equal(changes[1].before.slice(changes[1].beforeStart, changes[1].beforeEnd), 'teh');
-      apply([changes[0], changes[2]]);
-      equal(editor.innerHTML, '<p><b>1. Cut</b> teh&nbsp;  <em>onion</em>.</p><p>YIELD: 4 servings.</p>');
+      // Several fixes on one line are one entry showing the whole corrected line.
+      equal(changes.length, 1);
+      equal(changes[0].before, '1, Cut teh onoin.');
+      equal(changes[0].after, '1. Cut the onion.');
+      apply(changes);
+      equal(editor.innerHTML, '<p><b>1. Cut</b> the&nbsp;  <em>onion</em>.</p><p>YIELD: 4 servings.</p>');
       equal(editor.querySelector('b'), strong);
       equal(editor.querySelector('em'), emphasis);
-      equal(suggest(' 1. Cut teh onion. ').length, 0);
+      equal(suggest(' 1. Cut the onion. ').length, 0);
       equal(suggest('').length, 0);
 
       editor.innerHTML = '<p>Mix\n   teh sugar.</p>';
@@ -80,9 +80,8 @@
       editor.innerHTML = '<p>1/4 to 1/2 cups freshly squeezed lemon juice and stir</p>';
       const asciiRange = suggestIngredients(
          '1/4 through 1/3 cups freshly squeezed lemon juice then blend', [lemon]);
-      equal(asciiRange.length, 4);
-      equal(asciiRange[1].before.slice(asciiRange[1].beforeStart, asciiRange[1].beforeEnd), '1/2');
-      equal(asciiRange[1].after.slice(asciiRange[1].afterStart, asciiRange[1].afterEnd), '1/3');
+      equal(asciiRange.length, 1);
+      equal(asciiRange[0].after, '1/4 through 1/3 cups freshly squeezed lemon juice then blend');
       apply(asciiRange);
       equal(editor.innerHTML, '<p>1/4 through 1/3 cups freshly squeezed lemon juice then blend</p>');
 
@@ -142,6 +141,65 @@
       apply(fallbackRange);
       equal(source.value, '<p><b>¼ to ⅓ cup freshly squeezed lemon juice</b> 2 teaspoons chopped garlic' +
          '[[photo:0123456789abcdef0123456789abcdef]]</p><p>Stir.</p>');
+      // Typography alone is not a correction.
+      editor.hidden = false;
+      editor.innerHTML = '<p>1. Use 1/4 cup, a 1 1/2" pan and the cook\'s "best" knife.</p>';
+      equal(suggest('1. Use ¼ cup, a 1½″ pan and the cook’s “best” knife.').length, 0);
+
+      // A scrambled, two-column ingredient list goes as one change; the introduction stays.
+      const caprese = [{name: 'ripe slicing tomatoes', comment: '4 medium'}, {name: 'fresh mozzarella cheese', comment: 'ball'},
+         {name: 'Arugula, shredded'}, {name: 'fresh basil leaves'}, {name: 'Balsamic Dressing', comment: '(page 152)'}];
+      const intro = 'The combination of fresh basil and mozzarella enhances the flavor of tomatoes.';
+      const photoSpan = '<span data-recipe-photo="" contenteditable="false">photo</span>';
+      editor.innerHTML = `${intro}<br><br>4 medium ripe slicing tomatoes, 4 cups shredded arugula<br>` +
+         `about 2½ pounds 18 to 20 fresh basil leaves<br>${photoSpan}` +
+         '<p>1/3 pound ballfresh mozzarella cheese Balsamic Dressing (page 152)</p><br>1. Serve.';
+      let photoNode = editor.querySelector('[data-recipe-photo]');
+      let list = suggestIngredients(`${intro}\n\n1. Serve.`, caprese);
+      equal(list.length, 1);
+      equal(list[0].label, 'Remove ingredient list from the instructions');
+      equal(list[0].after, '');
+      equal(list[0].before.split('\n').length, 3);
+      apply(list);
+      equal(editor.innerHTML, `${intro}<br><br>${photoSpan}1. Serve.`);
+      equal(editor.querySelector('[data-recipe-photo]'), photoNode);
+
+      // Garbled, merged and continuation lines; a new introduction goes above step 1.
+      const salsa = [{name: 'black beans', comment: 'canned, rinsed and drained'}, {name: 'red-wine vinegar'},
+         {name: 'ground cumin'}, {name: 'Salt'}, {name: 'minced garlic'}];
+      editor.hidden = true;
+      source.value = '<p><b>1/4 cups canned black beans, rinsed and<br />\ndrained</b></p>\n' +
+         '2 tablespoons red-wine uinegar &frac12; teaspoon ground cumin &lsquo;&frac14; teaspoon salt<br />\n' +
+         'l/ teaspoon minced qarlic[[photo:0123456789abcdef0123456789abcdef]]<br />\n<br />\n1. Mix teh beans.';
+      list = suggestIngredients('A mild salsa.\n1. Mix the beans.', salsa);
+      equal(list.map(change => change.label).join('|'), 'Remove ingredient list from the instructions|Add step|Step 1');
+      apply(list);
+      equal(source.value, '<p><b></b></p>[[photo:0123456789abcdef0123456789abcdef]]A mild salsa.<br>1. Mix the beans.');
+
+      // One ingredient, plain textarea, and a list left after the last step.
+      source.value = 'A thick spread.\n\n3 cups nonfat plain yogurt\n\n1. Spoon in the yogurt.';
+      list = suggestIngredients('A thick spread.\n1. Spoon in the yogurt.', [{name: 'nonfat plain yogurt'}]);
+      equal(list.length, 1);
+      apply(list);
+      equal(source.value, 'A thick spread.\n\n1. Spoon in the yogurt.');
+      source.value = '1 tablespoon lemon juice\n1. Stir.\nYIELD: 2\n2 cups canned cannellini beans, drained';
+      list = suggestIngredients('1. Stir.\nYIELD: 2', [{name: 'lemon juice'}, {name: 'cannellini beans'}]);
+      equal(list.length, 2);
+      apply(list);
+      equal(source.value, '1. Stir.\nYIELD: 2');
+
+      // Nothing to do: only an introduction, under half the ingredients, or no ingredients.
+      editor.hidden = false;
+      for (const [text, items] of [[intro, caprese], ['4 cups shredded arugula', caprese], ['2 cups flour', []]]) {
+         editor.innerHTML = `${text}<br>1. Serve.`;
+         equal(suggestIngredients(`${text}\n1. Serve.`, items).length, 0);
+      }
+      editor.innerHTML = '<p>1. Use drained pineapple for the fresh<br>pineapple.</p>';
+      equal(suggest('1. Use drained pineapple for the fresh pineapple.').length, 0);
+      const wrap = suggest('1. Use canned pineapple for the fresh pineapple.');
+      equal(wrap.length, 1);
+      apply(wrap);
+      equal(editor.innerHTML, '<p>1. Use canned pineapple for the fresh<br>pineapple.</p>');
       result.textContent = 'PASS';
    } catch (error) {
       result.textContent = `FAIL: ${error.message}`;

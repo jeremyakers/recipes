@@ -19,6 +19,7 @@
    let nextIndex = rows.children.length;
    let refreshMatches;
    const matching = new Set();
+   let problems = [];
 
    function blankLibraryNutrition(ingredient) {
       return ingredient && decimal(ingredient.recipe) === 0 && decimal(ingredient.serving_size) <= 0
@@ -66,6 +67,8 @@
          complete.checked = false;
          clearNutrition(row);
       }
+      if (rowNames.has(row) && rowNames.get(row) !== key)
+         row.querySelectorAll('[data-library-weight]').forEach(field => { field.value = ''; });
       rowNames.set(row, key);
       row.querySelector('[data-complete-existing-option]').hidden = complete.disabled = !blank;
       complete.value = blank ? existing.id : '';
@@ -90,6 +93,16 @@
       row.querySelector('[data-remove-ingredient]').hidden = false;
       updateIngredient(row);
       updateMeasure(row);
+   }
+
+   // Library values plus any estimated weight this draft will add on saving.
+   function withWeight(row, existing) {
+      const weight = field => decimal(row.querySelector(`[data-library-weight="${field}"]`).value);
+      const result = {...existing};
+      if (!(decimal(result.units) > 0)) result.units = 1;
+      if (!(decimal(result.size) > 0) && weight('size') > 0) result.size = weight('size') * result.units;
+      if (!(decimal(result.ounces_cup) > 0) && weight('ounces_cup') > 0) result.ounces_cup = weight('ounces_cup');
+      return result;
    }
 
    function cupEstimateNote(row, existing, complete) {
@@ -219,6 +232,7 @@
    const saveIssues = document.getElementById('ingredient-save-issues');
    const matchAll = document.getElementById('match-ingredients');
    let saveAnyway = false;
+   let finishSave = null;
 
    function editIngredient(line, selector) {
       line.row.querySelector('details').open = true;
@@ -314,7 +328,7 @@
 
       let weight = 0;
       const linked = [];
-      const problems = [];
+      problems = [];
       const incomplete = [];
       const totals = Object.fromEntries(nutrients.map(key => [key, 0]));
       let pending = 0;
@@ -326,12 +340,12 @@
          const amount = ingredientAmount(line.amount);
          const measured = !line.unmeasured && unit && Number.isFinite(amount) && amount > 0;
          const data = inline ? Object.fromEntries(Array.from(line.row.querySelectorAll('[data-ingredient-nutrient]'),
-            field => [field.dataset.ingredientNutrient, field.value])) : existing;
+            field => [field.dataset.ingredientNutrient, field.value])) : withWeight(line.row, existing);
          const inCup = decimal(unit?.in_cup);
          const multiplier = decimal(unit?.multiplier);
          const cupWeight = decimal(line.complete && decimal(existing.ounces_cup) > 0 ? existing.ounces_cup : data.ounces_cup);
          const itemWeight = decimal(line.complete && decimal(existing.size) > 0 ? existing.size : data.size) /
-            (existing ? decimal(existing.units) : 1);
+            (existing ? decimal(line.complete ? existing.units : data.units) : 1);
          const weightPerUnit = inCup > 0 ? cupWeight / inCup : multiplier === 0 ? itemWeight : multiplier;
          const servingSize = decimal(data.serving_size);
          const missing = [];
@@ -500,7 +514,7 @@
       refreshMatches = window.setupRecipeMatches({
          rows, form: source.form, ingredientsByName, units, nutrients, decimal, ingredientAmount,
          instructions: () => editor.hidden ? source.value : editor.innerText,
-         pending: matching, onSettled: () => refreshEstimates(),
+         pending: matching, onSettled: () => { refreshEstimates(); finishSave?.(); },
       });
    }
 
@@ -539,6 +553,8 @@
       const unitIds = new Map(estimateData.units.map(unit => [unit.sname.trim().toLowerCase(), String(unit.id)]));
       const freshRows = new Set();
       function matchImportedRows() {
+         if (refreshMatches?.needsWeight)
+            Array.from(rows.children).filter(refreshMatches.needsWeight).forEach(row => freshRows.add(row));
          const fresh = Array.from(freshRows).filter(row => row.parentElement === rows);
          freshRows.clear();
          if (!fresh.length || !refreshMatches?.autoMatch) return;
@@ -556,14 +572,35 @@
          },
          prepareRow, resolveIngredientName,
          setCategory: value => { category.value = value; categorySet = true; },
-         afterApply: () => {
-            const reviewed = document.getElementById('pdf-review-mark');
-            if (reviewed) reviewed.checked = true;
+         afterApply(save) {
             refreshEstimates();
             refreshInstructionsButton();
+            finishSave = save ? saveReviewed : null;
             matchImportedRows();
+            if (!matching.size) finishSave?.();
          },
       }) : null;
+
+      // Saves once every ingredient is worked out. A recipe on a page not imported
+      // yet links itself when that page arrives, so it does not hold up the save.
+      function saveReviewed() {
+         finishSave = null;
+         const recipes = new Set(refreshMatches?.recipeRows?.() || []);
+         const open = new Set([...refreshEstimates(), ...problems.filter(({line}) => !line.unmeasured)]
+            .map(item => item.line).filter(line => !recipes.has(line.row)));
+         document.getElementById('pdf-review-mark').checked = true;
+         if (open.size) {
+            status.textContent = `Almost done. Check ${Array.from(open, line => line.name || 'the unnamed ingredient').join(', ')}, then tap Save recipe.`;
+            document.getElementById('draft-estimates').scrollIntoView({block: 'start'});
+            return;
+         }
+         saveAnyway = true;
+         try {
+            form.requestSubmit(saveButton);
+         } finally {
+            saveAnyway = false;
+         }
+      }
 
       function showMarginNotes(lines) {
          const panel = document.getElementById('margin-notes');
@@ -963,6 +1000,14 @@
                      if (!reply.ok) throw new Error();
                      return reply.blob();
                   })));
+            // Imports read before whole-page text was kept are read once more; the first reading still works.
+            if (!result.recipe.full_text) {
+               status.textContent = 'Reading the full page…';
+               const reply = await fetch(`pdf-text.php?item=${encodeURIComponent(pdfItem)}`).catch(() => null);
+               const text = reply?.ok ? await reply.json().catch(() => null) : null;
+               if (clean(text?.instructions)) Object.assign(result.recipe, {instructions: text.instructions, estimated_minutes: text.minutes});
+            }
+            if (Number(result.recipe.estimated_minutes) > 0) result.recipe.time = String(result.recipe.estimated_minutes);
             const draft = review?.snapshot() ?? null;
             for (const blob of blobs) await addImage(blob);
             showMarginNotes(result.recipe.lines);
@@ -1012,7 +1057,7 @@
       function fillImportedRow(row, name, {amount, unitId, measured, comment}) {
          const ingredient = resolveIngredientName(name) || name;
          const record = ingredientsByName.get(ingredient.toLowerCase());
-         if (!record || blankLibraryNutrition(record)) freshRows.add(row);
+         if (!record || blankLibraryNutrition(record) || !measured) freshRows.add(row);
          row.querySelector('[data-ingredient-name]').value = ingredient;
          row.querySelector('[data-ingredient-amount]').value = measured ? amount : '';
          row.querySelector('[data-ingredient-unit]').value = measured ? unitId : '';

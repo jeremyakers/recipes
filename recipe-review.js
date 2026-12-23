@@ -14,6 +14,7 @@
       let changes = [];
       let reviewedDraft = null;
       let ingredientSource;
+      let ready;
 
       function snapshot() {
          return JSON.stringify([
@@ -39,17 +40,18 @@
       }
       for (const event of ['input', 'change', 'click']) form.addEventListener(event, checkDraft);
 
-      function apply(all) {
+      function apply(save) {
          checkDraft();
-         const selected = changes.filter(change => chosen(change, all));
-         if (!selected.length) return;
+         if (reviewedDraft === null) return;
+         const selected = changes.filter(chosen);
+         if (!selected.length && !save) return;
          const targets = new Set();
          for (const change of selected) {
             const target = change.choice ? change.nearby[change.choice.value] : change.target;
             if (!target) continue;
             if (targets.has(target)) {
                const conflict = document.getElementById('review-conflict');
-               conflict.textContent = `Choose just one change for ${rowDetails(target).name}, then use Apply selected. Nothing was applied.`;
+               conflict.textContent = `Choose just one change for ${rowDetails(target).name}, then try again. Nothing was applied.`;
                conflict.focus();
                return;
             }
@@ -59,13 +61,14 @@
          // Edits to the instructions use positions in the original draft.
          selected.filter(change => change.text).reverse().forEach(change => change.apply());
          selected.filter(change => !change.text).forEach(change => change.apply(change.choice?.value));
-         afterApply();
-         status.textContent = `${selected.length} change${selected.length === 1 ? '' : 's'} applied. Check the recipe below, then tap Save recipe.`;
+         status.textContent = `${selected.length} change${selected.length === 1 ? '' : 's'} applied. ` +
+            (save ? 'Working out nutrition and weights, then saving…' : 'Check the recipe below, then tap Save recipe.');
          status.scrollIntoView({block: 'nearest'});
+         afterApply(save);
       }
 
-      function chosen(change, all) {
-         return change.choice ? change.choice.value !== 'keep' : all || change.checkbox.checked;
+      function chosen(change) {
+         return change.choice ? change.choice.value !== 'keep' : change.checkbox.checked;
       }
 
       function setSelection(checked) {
@@ -82,14 +85,15 @@
 
       function updateSelection() {
          document.getElementById('review-conflict').textContent = '';
-         const count = changes.filter(change => chosen(change, false)).length;
-         document.getElementById('recipe-review-apply-all').disabled = !changes.some(change => chosen(change, true));
+         const count = changes.filter(chosen).length;
          applySelected.disabled = count === 0;
-         applySelected.textContent = `Apply selected (${count})`;
+         applySelected.textContent = `Apply ${count} to draft`;
+         if (saveSelected) saveSelected.textContent = count ? `Use ${count === 1 ? 'this change' : `these ${count} changes`} and save` : 'Save as reviewed';
       }
       document.getElementById('recipe-review-select-all').addEventListener('click', () => setSelection(true));
       document.getElementById('recipe-review-select-none').addEventListener('click', () => setSelection(false));
-      document.getElementById('recipe-review-apply-all').addEventListener('click', () => apply(true));
+      const saveSelected = document.getElementById('recipe-review-save');
+      saveSelected?.addEventListener('click', () => apply(true));
       applySelected.addEventListener('click', () => apply(false));
       groups.addEventListener('change', updateSelection);
 
@@ -104,22 +108,25 @@
          const option = categoryLabel && Array.from(category.options).find(item =>
             item.value === categoryLabel || nameKey(item.text) === nameKey(categoryLabel));
          if (option && option.value !== category.value)
-            recipeDetails.splice(1, 0, {label: 'Category', before: category.selectedOptions[0]?.text,
+            recipeDetails.splice(1, 0, {label: 'Category', optional: true, before: category.selectedOptions[0]?.text,
                after: option.text, apply: () => setCategory(option.value)});
 
          const instructions = clean(recipe.instructions);
          const textChanges = window.recipeTextChanges(editor, source, instructions, recipe.lines)
-            .map(change => ({...change, text: true}));
+            .map(change => ({...change, text: true, optional: changesNumber(change)}));
          const photos = images.filter(image => !image.dispatched).map(image => ({
             label: image.label, before: 'Not attached', after: 'Attach photo · Home only',
             image: image.url, apply: image.attach,
          }));
          renderCurrentIngredients();
+         ready = document.createElement('details');
+         ready.className = 'recipe-review-ready';
          renderGroup('Suggested ingredient changes', ingredientChanges(recipe.lines));
          renderGroup('Recipe details', recipeDetails);
          renderGroup('Nutrition per serving', scalarChanges(recipe, nutrition, pasted));
          renderGroup('Instructions', textChanges);
-         if (textChanges.length) {
+         const instructionGroup = groups.querySelector('[data-group="Instructions"]') || ready.querySelector('[data-group="Instructions"]');
+         if (instructionGroup) {
             const context = document.createElement('details');
             const summary = document.createElement('summary');
             summary.textContent = 'Compare full instructions';
@@ -128,17 +135,27 @@
             comparison.append(renderValue('Current', editor.hidden ? source.value : editor.innerText),
                renderValue('Source', instructions));
             context.append(summary, comparison);
-            groups.lastElementChild.querySelector('legend').after(context);
+            instructionGroup.querySelector('legend').after(context);
          }
          renderGroup('Photos', photos);
-         for (const control of panel.querySelectorAll('#review-guide, #review-selection, .recipe-review-apply'))
-            control.hidden = !changes.length;
+         const readyCount = ready.querySelectorAll('.recipe-review-change').length;
+         if (readyCount) {
+            const summary = document.createElement('summary');
+            summary.textContent = `${readyCount} change${readyCount === 1 ? '' : 's'} ready to use: ` +
+               Array.from(ready.children, group => `${group.dataset.group.toLowerCase()} (${group.querySelectorAll('.recipe-review-change').length})`).join(', ');
+            ready.prepend(summary);
+            groups.append(ready);
+         }
+         for (const control of panel.querySelectorAll('#review-guide, #review-selection')) control.hidden = !changes.length;
+         panel.querySelector('.recipe-review-apply').hidden = !changes.length && !saveSelected;
+         applySelected.hidden = !changes.length;
          reviewedDraft = draft;
          updateSelection();
          panel.hidden = false;
          document.getElementById('recipe-review-heading').focus();
-         status.textContent = changes.length ? `${changes.length} suggested change${changes.length === 1 ? '' : 's'}.`
-            : 'No changes suggested. Your draft is unchanged.';
+         const undecided = changes.length - readyCount;
+         status.textContent = changes.length ? `${readyCount} change${readyCount === 1 ? '' : 's'} ready.` + (undecided ? ` ${undecided} optional.` : '')
+            : 'Nothing to change. The saved recipe already matches.';
       }
 
       function rowDetails(row) {
@@ -150,6 +167,13 @@
                : formatMeasure(amount, unit.value ? unit.selectedOptions[0].text : '') || 'Amount unknown',
             note: row.querySelector('[data-ingredient-comment]').value.trim(),
          };
+      }
+
+      // A readable number the cook saved may be deliberate; a garbled one is a scan error.
+      function changesNumber({before, after}) {
+         if (!before || !after || /[^\s\d]\/\d|\d\/(?!\d)|\d{2}\/\d|\d,\d(?!\d\d)/.test(before.replace(/\b(?:and|or)\/or\b/g, ''))) return false;
+         const numbers = text => (text.normalize('NFKD').replace(/⁄/g, '/').match(/\d+(?:[.\/]\d+)?/g) || []).join(' ');
+         return numbers(before) !== '' && numbers(before) !== numbers(after);
       }
 
       function renderCurrentIngredients() {
@@ -179,7 +203,8 @@
             list.append(item);
          }
          current.querySelector('summary').textContent = `${ingredientSource} · ${named.length} ingredient${named.length === 1 ? '' : 's'}`;
-         current.open = true;
+         current.hidden = !named.length;
+         current.open = false;
       }
 
       function scalarChanges(recipe, labels, pasted) {
@@ -194,9 +219,9 @@
             } else {
                const number = decimal(after);
                if (!Number.isFinite(number) || decimal(before) === number) continue;
-               if (key === 'time' && before && isStepTime(number, recipe.instructions, pasted)) continue;
+               if (key === 'time' && decimal(before) > 0 && isStepTime(number, recipe.instructions, pasted)) continue;
             }
-            items.push({label, before, after, apply: () => { field.value = after; }});
+            items.push({label, before, after, optional: key !== 'name' && decimal(before) > 0, apply: () => { field.value = after; }});
          }
          return items;
       }
@@ -232,6 +257,7 @@
             const imported = {name, measure: proposedAmount, note: measure.comment};
             const matches = existing.get(key);
             if (!matches) {
+               if (sameFood(name, measure)) continue;
                const saved = resolveIngredientName(name);
                const nearby = relatedRows(key, existing);
                suggestions.push({label: nearby.length ? 'Similar ingredient' : `Add ${name}`, ingredient: true, saved, nearby,
@@ -269,6 +295,7 @@
             const rowName = row.querySelector('[data-ingredient-name]').value.trim();
             const action = sameAmount && sameUnit ? 'add range note' : addRange ? 'change amount and add range' : 'change amount';
             suggestions.push({label: `${rowName} — ${action}`, ingredient: true, saved: resolveIngredientName(rowName), inRecipe: !addRange,
+               optional: Boolean(current) && !(sameAmount && sameUnit),
                current: [rowDetails(row)], imported, target: row, apply() {
                   if (unknown.checked) {
                      unknown.checked = false;
@@ -285,6 +312,19 @@
                }});
          }
          return suggestions;
+      }
+
+      // "Onions, raw" noted "finely chopped" is already "Onions, finely chopped" in the same amount.
+      function sameFood(name, measure) {
+         const words = text => window.recipeIngredientKey(text.replace(/[,;()]|\braw\b/gi, ' ')).split(' ');
+         const prepared = measure.comment.split(/[\s,;()—]+/).flatMap(words);
+         return Array.from(rows.children).some(row => {
+            const saved = ['name', 'comment'].map(field => row.querySelector(`[data-ingredient-${field}]`).value);
+            const have = words(saved[0]).concat(saved[1].split(/[\s,;()—]+/).flatMap(words));
+            return measure.measured && row.querySelector('[data-ingredient-unit]').value === measure.unitId
+               && Math.abs(ingredientAmount(row.querySelector('[data-ingredient-amount]').value.trim()) - measure.number) < 0.000001
+               && words(saved[0]).every(word => words(name).includes(word)) && words(name).every(word => words(saved[0]).includes(word) || (have.includes(word) && prepared.includes(word)));
+         });
       }
 
       // Point out likely substitutions, without silently treating them as equivalent.
@@ -323,11 +363,19 @@
          return column;
       }
 
+      // Safe changes start ticked and folded away; what is left on show is a real choice.
       function renderGroup(name, items) {
+         const choice = change => change.optional || change.nearby?.length;
+         renderChanges(groups, name, items.filter(choice), false);
+         renderChanges(ready, name, items.filter(change => !choice(change)), true);
+      }
+
+      function renderChanges(target, name, items, ticked) {
          if (!items.length) return;
          const group = document.createElement('fieldset');
          const legend = document.createElement('legend');
          group.className = 'recipe-review-group';
+         group.dataset.group = name;
          legend.textContent = name;
          group.append(legend);
          for (const change of items) {
@@ -338,6 +386,7 @@
             const comparison = document.createElement('span');
             row.className = 'recipe-review-change';
             checkbox.type = 'checkbox';
+            checkbox.checked = ticked;
             label.textContent = change.label;
             if (change.text && change.before && change.after) {
                const from = change.before.slice(change.beforeStart, change.beforeEnd);
@@ -348,8 +397,8 @@
             comparison.className = 'recipe-review-comparison';
             if (change.ingredient) {
                comparison.classList.add('review-food-comparison');
-               comparison.append(ingredientColumn(ingredientSource, change.current),
-                  ingredientColumn('Imported recipe', [change.imported]));
+               if (change.current.length) comparison.append(ingredientColumn(ingredientSource, change.current));
+               comparison.append(ingredientColumn('Imported recipe', [change.imported]));
                if (change.current.length === 1 && change.nearby?.length) {
                   const same = change.current[0].measure === change.imported.measure;
                   label.textContent = same && change.imported.measure !== 'Amount unknown'
@@ -403,7 +452,7 @@
             }
             group.append(row);
          }
-         groups.append(group);
+         target.append(group);
       }
 
       function formatMeasure(amount, unit) {

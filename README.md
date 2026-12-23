@@ -53,9 +53,13 @@ It groups consecutive pages by title and checks for existing recipes before
 creating anything. New recipes have public text like other recipes; only
 upload recipes you intend to publish. Source page pictures are home-only.
 
-New recipes stay in **Needs review** until you confirm review. Applying a
-suggestion checks **Mark reviewed** beside **Save recipe**. Uncheck it
-before saving if you want to finish later. The import list distinguishes
+New recipes stay in **Needs review** until you confirm review. **Use these
+changes and save** applies the ticked changes, fills in nutrition and weights,
+saves, and marks the recipe reviewed. It stops and names an ingredient it
+could not work out. Changes to amounts, nutrition, numbers in the directions or
+the category you already saved start unticked. Weights and nutrition the model
+estimates are listed under **What was estimated** on the recipe.
+**Apply to draft** lets you check first; tick **Mark reviewed** when you save. The import list distinguishes
 saved edits from reviewed items. You can also mark a row reviewed there
 without applying suggestions.
 Missing ingredients, instructions or nutrition independently keep a recipe in

@@ -520,6 +520,16 @@ try {
       && $line['comment'] === 'Range: 1/4 to 1/3 cup', 'Keep the chosen quantity and source note.');
    pdf_test_expect(json_decode($item['payload'], true)['lines'][0]['range'] === $range,
       'Reopening the proposal needs the printed range, not just the chosen amount.');
+
+   // Estimated weights fill blanks in the shared library, never a recorded weight.
+   $dbh->exec("INSERT INTO ingredients (name, `size`, units, ounces_cup) VALUES ('no weight', 0, 0, 0), ('weighed', 12, 6, 5)");
+   foreach (['no weight', 'weighed'] as $name) {
+      $id = dbquery('SELECT id FROM ingredients WHERE name = ?', $dbh, [$name])->fetchColumn();
+      recipe_line_weight($dbh, $id, ['size'=>'0.9', 'ounces_cup'=>'4', 'cup_estimate'=>'typical weight']);
+      recipe_line_weight($dbh, $id, ['size'=>'x', 'ounces_cup'=>'-1']);
+      $saved = dbquery('SELECT `size`, units, ounces_cup, cup_estimate FROM ingredients WHERE id = ?', $dbh, [$id])->fetch(PDO::FETCH_NUM);
+      pdf_test_expect($saved == ($name === 'weighed' ? [12, 6, 5, ''] : [0.9, 1, 4, 'typical weight']), "Wrong stored weight for $name.");
+   }
    echo "pdf_save_item checks passed\n";
 } finally {
    foreach (glob("$dir/*") ?: [] as $file)

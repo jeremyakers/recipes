@@ -1,5 +1,8 @@
 <?php
 require_once __DIR__ . '/linked-nutrition.php';
+// Tests load the functions below without a session or database.
+if (defined('RECIPES_FUNCTIONS_ONLY'))
+   return;
 $db_config = [];
 $app_config = [];
 if (is_file(__DIR__ . '/config.local.php'))
@@ -295,7 +298,113 @@ function db_fetch_array($result)
       return array($row['name'], $row['size'], $row['cost'], $row['ingredients_recipe'], $row['sum_amount']);
    }
 
-   function print_ingredient_rows($recipeid, $edit, $recur, $ounces, $full, $display, $parents = [])
+   // These helpers only change how a finished recipe reads, never stored data.
+   function recipe_fraction($amount): string
+   {
+      $amount = (float) $amount;
+      $whole = (int) floor($amount + 0.006);
+      $part = $amount - $whole;
+      if ($whole && abs($part) <= 0.006)
+         return (string) $whole;
+      foreach (['1/16' => 1/16, '1/8' => 1/8, '1/4' => 1/4, '1/3' => 1/3, '3/8' => 3/8, '1/2' => 1/2,
+                '5/8' => 5/8, '2/3' => 2/3, '3/4' => 3/4, '7/8' => 7/8] as $text => $value)
+         if (abs($part - $value) <= 0.006)
+            return ($whole ? "$whole " : '') . $text;
+      return (string) round($amount, 2);
+   }
+
+   function recipe_number(string $text): float
+   {
+      $total = 0;
+      foreach (preg_split('/\s+/', trim($text)) as $part) {
+         [$top, $bottom] = explode('/', "$part/1");
+         $total += (float) $bottom ? (float) $top / (float) $bottom : 0;
+      }
+      return $total;
+   }
+
+   function recipe_unit(string $unit, float $amount): string
+   {
+      return $amount <= 1.006 ? (['cups' => 'cup', 'lbs' => 'lb'][$unit] ?? $unit) : $unit;
+   }
+
+   // Returns [measure, comment, weight estimate notes] as plain text.
+   function recipe_display_line(string $name, $amount, string $unit, string $comment, bool $scaled = false): array
+   {
+      $keep = $weights = [];
+      $range = null;
+      $pinch = false;
+      foreach (preg_split('/\s*—\s*/u', $comment) as $part) {
+         if (preg_match('/\AEstimated weight:\s*(.+)\z/is', $part, $match)) {
+            $weights[] = $match[1];
+            continue;
+         }
+         if (preg_match('~\ARange:\s*(\d[\d ./]*?) to (\d[\d ./]*?)(?:\s+[a-z]+)?\z~i', $part, $match)) {
+            $range = [$match[1], $match[2]];
+            continue;
+         }
+         if (strcasecmp($part, 'Estimated nutrition') === 0) {
+            $weights[] = 'nutrition estimated, no matching USDA food';
+            continue;
+         }
+         if (strcasecmp($part, 'Assumed full batch') === 0)
+            continue;
+         $part = trim(str_ireplace('(estimated at 1/16 tsp per pinch)', '', $part, $found));
+         $pinch = $pinch || $found;
+         // Drop words such as "minced" that the ingredient name already says.
+         if (stripos($part, 'Substitute:') !== 0)
+            $part = implode(', ', array_filter(preg_split('/,\s+/', $part), static fn($item) => trim($item) !== ''
+               && !preg_match('/(?<![\w-])' . preg_quote(trim($item), '/') . '(?![\w-])/iu', $name)));
+         if ($part !== '')
+            $keep[] = $part;
+      }
+      $measure = trim(($unit === 'g' ? (string) round((float) $amount, 2) : recipe_fraction($amount))
+         . ' ' . recipe_unit($unit, (float) $amount));
+      if ($range && !$scaled && recipe_number($range[0]) <= $amount + 0.006
+          && $amount <= recipe_number($range[1]) + 0.006)
+         $measure = trim("$range[0] to $range[1] " . recipe_unit($unit, recipe_number($range[1])));
+      $comment = implode(' — ', $keep);
+      if ($unit === 'tsp' && abs($amount - 1/16) < 0.003
+          && ($pinch || preg_match('/\A(?:(?:a|one|1) )?pinch\b/i', $comment))) {
+         $measure = 'pinch';
+         $comment = preg_replace('/\A(?:(?:a|one|1) )?pinch\b(?:\s+of\b)?[\s,;—-]*/iu', '', $comment);
+      }
+      return [$measure, $comment, $weights];
+   }
+
+   // Scan photos have random ids. Match them to the imported page images and
+   // let CSS show them in page order, ahead of photos added by hand.
+   function recipe_scan_photo_order($dbh, $recipeid): void
+   {
+      global $can_edit;
+      require_once __DIR__ . '/pdf-common.php';
+      try {
+         $query = $dbh->prepare('SELECT job, pages FROM pdf_items WHERE recipe = ?');
+         $query->execute([$recipeid]);
+         $items = $query->fetchAll();
+      } catch (PDOException $error) {
+         return; // The scan tables may not be migrated yet.
+      }
+      if (!$items || pdf_root() === '')
+         return;
+      $order = [];
+      foreach ($items as $item)
+         foreach (array_map('intval', explode(',', $item['pages'])) as $page) {
+            $file = pdf_dir($item['job']) . "/page-$page.jpg";
+            if (is_file($file) && is_readable($file))
+               $order[hash_file('sha256', $file)] = $page - 100000;
+         }
+      $css = '';
+      foreach (recipe_photo_rows($dbh, $recipeid, $can_edit, true) as $photo)
+         if (isset($order[$photo['digest']]))
+            $css .= '.recipe-photo-gallery figure:has(a[href$="' . h($photo['id']) . '"]),.recipe-photo-list li[data-photo-id="'
+               . h($photo['id']) . '"]{order:' . $order[$photo['digest']] . '}';
+      if ($css !== '')
+         echo "<style>$css</style>";
+   }
+
+   // Passing an array for $weights asks for the finished-page wording.
+   function print_ingredient_rows($recipeid, $edit, $recur, $ounces, $full, $display, $parents = [], &$weights = null)
    {
       global $dbh, $can_edit;
       if (isset($parents[$recipeid]))
@@ -362,6 +471,14 @@ function db_fetch_array($result)
 	 $recipe = $row['ingredient_recipe'];
 	 $comment = h($row['comment']);
 	 $amount = $row['amount'];
+         $line = null;
+         if (is_array($weights)) {
+            $line = recipe_display_line($row['name'], $amount * $portion_mult,
+               $row['sname'] === 'count' ? '' : $row['sname'], (string) $row['comment'], abs($portion_mult - 1) > 0.001);
+            $comment = h($line[1]);
+            foreach ($line[2] as $note)
+               $weights[] = "$iname: " . h($note);
+         }
 	 $servsize = $row['serving_size'];
 	 $calories = $row['calories'];
 	 $carbs = $row['carbs'];
@@ -411,19 +528,21 @@ function db_fetch_array($result)
                };
                if ($row['sname'] === 'count')
                   $sname = (float)$amount === 1.0 ? 'batch' : 'batches';
-               echo "<tr><td>$amount $sname <a href=\"showrecipe.php?recipeid=$recipe\">$iname</a> (linked recipe)$edittext<td>$statistic$commenttext";
+               $measure = $line === null ? "$amount $sname" : h(trim($line[0] . ($row['sname'] === 'count' ? " $sname" : '')));
+               echo "<tr><td>$measure <a href=\"showrecipe.php?recipeid=$recipe\">$iname</a> (linked recipe)$edittext<td>$statistic$commenttext";
                continue;
             }
          }
 	 if($recipe)
 	 {
-	    echo "<TR><TD>$amount $sname <B><A HREF=\"showrecipe.php?recipeid=$recipe\">$iname:</A></B>$edittext<TD>--$commenttext\n";
+            $measure = $line === null ? "$amount $sname" : h($line[0]);
+	    echo "<TR><TD>$measure <B><A HREF=\"showrecipe.php?recipeid=$recipe\">$iname:</A></B>$edittext<TD>--$commenttext\n";
             if (!$iamount) {
                $missing[] = $row['name'];
                ++$count;
                continue;
             }
-	    list($ounces, $cost, $icount, $calories, $carbs, $fat, $protein, $fiber, $nestedMissing) = print_ingredient_rows($recipe, $edit, $ingredient, $iamount * $portion_mult, $full, $display, $parents);
+	    list($ounces, $cost, $icount, $calories, $carbs, $fat, $protein, $fiber, $nestedMissing) = print_ingredient_rows($recipe, $edit, $ingredient, $iamount * $portion_mult, $full, $display, $parents, $weights);
 	    $missing = array_merge($missing, $nestedMissing);
 	    if (!$iamount || !$icount)
 	       $missing[] = $row['name'];
@@ -475,16 +594,21 @@ function db_fetch_array($result)
 	       $statistic = '—';
 	    if ($can_edit)
 	       $iname = "<A HREF=\"editingredient.php?returnrecipe=$recipeid&amp;ingredientid=$ingredient\">$iname</A>";
-            if ($row['in_cup'] > 0 && $row['cup_estimate'] && $row['cup_weight'] > 0)
-               $iname .= ' <span class="muted">(estimated ' . round($row['cup_weight'] * 28.349523125, 2)
-                  . ' g/cup from ' . h($row['cup_estimate']) . ')</span>';
-	    echo "<TR><TD>$amount $sname $iname$edittext<TD>$statistic$commenttext\n";
+            if ($row['in_cup'] > 0 && $row['cup_estimate'] && $row['cup_weight'] > 0) {
+               $grams = round($row['cup_weight'] * 28.349523125, 2);
+               if ($line === null)
+                  $iname .= " <span class=\"muted\">(estimated $grams g/cup from " . h($row['cup_estimate']) . ')</span>';
+               else
+                  $weights[] = h($row['name']) . ": $grams g per cup, from " . h($row['cup_estimate']);
+            }
+            $measure = $line === null ? "$amount $sname" : h($line[0]);
+	    echo "<TR><TD>$measure $iname$edittext<TD>$statistic$commenttext\n";
 	    $count++;
 	 }
       }
       if(!$recur && $count) {
          $metricTotal = match ((int) $display) {
-            0 => '$' . number_format($total_cost, 2),
+            0 => is_array($weights) && !$total_cost ? '—' : '$' . number_format($total_cost, 2),
             1 => round($total_oz, 2),
             3 => !$missing ? round($total_calories, 1) : '—',
             4 => !$missing && $total_oz > 0 ? round($total_calories / ($total_oz * 28.3495231), 2) : '—',
@@ -526,15 +650,26 @@ function db_fetch_array($result)
       echo "<table><tr><th>Ingredient</th>$editheader<th>$metric</th>";
       if($full)
 	 echo "<TH>Comment";
-      $totals = print_ingredient_rows($recipeid, $edit, false, 0, $full, $display);
+      $weights = [];
+      $totals = print_ingredient_rows($recipeid, $edit, false, 0, $full, $display, [], $weights);
       [$total_oz, $total_cost, , , , , , , $missing] = $totals;
       echo "</TABLE>";
       if ($missing) {
          echo '<p class="notice">Ingredient totals are incomplete. Check amount, serving size and weight for: '
             . h(implode(', ', array_unique($missing))) . '.</p>';
       }
-      if ($total_oz > 0)
-         echo '<p class="muted">' . round($total_oz, 1) . ' oz · $' . number_format($total_cost, 2) . ' total · $' . round($total_cost / $total_oz, 3) . ' per ounce</p>';
+      if ($weights)
+         echo '<details class="weight-notes"><summary>What was estimated</summary><ul><li>'
+            . implode('</li><li>', array_unique($weights)) . '</li></ul></details>';
+      if ($total_oz > 0) {
+         echo '<p class="muted">' . round($total_oz, 1) . ' oz';
+         if ($total_cost > 0) {
+            echo ' · $' . number_format($total_cost, 2) . ' total';
+            if (round($total_cost / $total_oz, 3) > 0)
+               echo ' · $' . round($total_cost / $total_oz, 3) . ' per ounce';
+         }
+         echo '</p>';
+      }
       return $totals;
    }
 

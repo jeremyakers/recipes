@@ -27,6 +27,15 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
       cupEstimate: row.querySelector('[data-cup-estimate]')?.value ?? '',
       values: Object.fromEntries(Object.entries(nutrition(row)).map(([field, control]) => [field, control.value])),
    });
+   const libraryWeight = (row, field) => row.querySelector(`[data-library-weight="${field}"]`);
+   // A library food with nutrition whose missing weight stops it being counted.
+   function needsWeight(row) {
+      const draft = snapshot(row);
+      const exact = ingredientsByName.get(key(draft.line.name));
+      return Boolean(exact) && Number(exact.recipe) === 0 && !blankExisting(exact) && !libraryWeight(row, 'size').value &&
+         !libraryWeight(row, 'ounces_cup').value && conversionWarning({draft}, exact, true).startsWith('Weight per');
+   }
+   const requestLine = item => needsWeight(item.row) ? {...item.draft.line, weightOnly: true} : item.draft.line;
    const changed = 'Draft changed. Match again to get an updated suggestion.';
    const displayNumber = new Intl.NumberFormat(undefined, {maximumSignificantDigits: 4});
    const labels = {
@@ -65,8 +74,18 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
          return {label: 'Recipe reference · review manually', needsReview: true,
             message: 'Check which recipe this refers to. No USDA nutrition will be applied.'};
       const complete = blankExisting(exact);
+      if (match.status === 'weight') {
+         const field = decimal(units.get(draft.unitId)?.in_cup) > 0 ? 'ounces_cup' : 'size';
+         const value = decimal(match.food?.[field]);
+         if (!(value > 0)) return {label: 'Existing · weight unknown', needsReview: true, message: 'Enter its weight in the ingredient library.'};
+         const itemEstimate = field === 'size' ? match.food.size_note || '' : '';
+         return {weight: {[field]: Number(value.toPrecision(5)), cup_estimate: field === 'size' ? '' : match.food.cup_estimate || ''},
+            itemEstimate, estimateNote: itemEstimate || cupEstimateNote(match.food), confident: true,
+            message: `Existing ingredient. Saving adds this missing weight to the shared library: ${labels[field]} ${displayNumber.format(value)}.`};
+      }
       if (exact && !complete) {
-         const warning = conversionWarning(item, exact, true);
+         const pendingWeight = libraryWeight(item.row, 'size').value || libraryWeight(item.row, 'ounces_cup').value;
+         const warning = pendingWeight ? '' : conversionWarning(item, exact, true);
          return {label: warning ? 'Existing · check measure' : 'Existing', needsReview: Boolean(warning), message: [
             'Already in your ingredient list. No changes suggested.', warning].filter(Boolean).join(' ')};
       }
@@ -133,6 +152,7 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
          fills: canFill ? fills : null,
          cupEstimate: fills.ounces_cup > 0 && cupEstimateNote(food) ? food.cup_estimate.trim() : '',
          itemEstimate,
+         nutritionEstimate: Boolean(food.nutrition_estimate),
          estimateNote: itemEstimate || estimate,
          message: [
             canFill ? `Fill empty fields: ${amounts.join('; ')}.` : 'No empty fields can be filled.',
@@ -160,22 +180,48 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
             plan.candidate, plan.estimateNote].filter(Boolean).join(' · ');
          if (badge.textContent !== headline) badge.textContent = headline;
          if (summary.textContent !== plan.message) summary.textContent = plan.message;
-         apply.hidden = !plan.name && !plan.fills;
+         apply.hidden = !plan.name && !plan.fills && !plan.weight;
          if (choice) choice.disabled = item.stale || item.applied;
          if (!apply.hidden && plan.confident) confident = true;
       }
       all.disabled = !confident;
    }
 
+   function addNote(row, note, marker = note) {
+      const comment = input(row, 'comment');
+      const value = [comment.value.trim(), note].filter(Boolean).join(' — ');
+      if (note && !comment.value.includes(marker) && value.length <= 255) comment.value = value;
+   }
+
+   // The page gives no amount in its list, but its directions state one.
+   function applyMeasure(item) {
+      const {measure} = item.match;
+      const unit = Array.from(units.values()).find(unit => unit.sname === measure?.unit);
+      if (!unit || !(ingredientAmount(String(measure.amount)) > 0) || !item.draft.unknown) return;
+      const unknown = input(item.row, 'unmeasured');
+      unknown.checked = false;
+      unknown.dispatchEvent(new Event('change', {bubbles: true}));
+      input(item.row, 'amount').value = measure.amount;
+      input(item.row, 'unit').value = unit.id;
+      addNote(item.row, measure.note);
+      item.draft = snapshot(item.row);
+      item.original = JSON.stringify(item.draft);
+      item.stale = false; // The change event above saw the row half filled.
+   }
+
    function apply(item, confidentOnly = false, skipLibrary = false) {
       const plan = proposal(item);
-      if ((!plan.name && !plan.fills) || (confidentOnly && !plan.confident) || (skipLibrary && plan.complete)) return false;
+      if ((!plan.name && !plan.fills && !plan.weight) || (confidentOnly && !plan.confident) || (skipLibrary && plan.complete)) return false;
       item.applied = true;
       item.appliedToLibrary = plan.complete;
       if (plan.name) {
          const name = input(item.row, 'name');
          name.value = plan.name;
          name.dispatchEvent(new Event('input', {bubbles: true}));
+      } else if (plan.weight) {
+         for (const [field, value] of Object.entries(plan.weight)) libraryWeight(item.row, field).value = value;
+         addNote(item.row, plan.itemEstimate, 'Estimated weight:');
+         input(item.row, 'comment').dispatchEvent(new Event('input', {bubbles: true}));
       } else {
          if (plan.complete) {
             const checkbox = completion(item.row);
@@ -184,9 +230,8 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
          }
          const fields = nutrition(item.row);
          for (const [field, value] of Object.entries(plan.fills)) fields[field].value = value;
-         const comment = input(item.row, 'comment');
-         if (plan.itemEstimate && !comment.value.includes('Estimated weight:'))
-            comment.value = [comment.value.trim(), plan.itemEstimate].filter(Boolean).join(' — ');
+         addNote(item.row, plan.itemEstimate, 'Estimated weight:');
+         if (plan.nutritionEstimate) addNote(item.row, 'Estimated nutrition');
          fields[Object.keys(plan.fills)[0]].dispatchEvent(new Event('input', {bubbles: true}));
          const estimate = item.row.querySelector('[data-cup-estimate]');
          if (estimate && plan.fills.ounces_cup > 0) {
@@ -302,7 +347,7 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
          rows.querySelector('[data-ingredient-name]')?.focus();
          return;
       }
-      const body = {recipe_token: form.elements.recipe_token.value, ...details, lines: items.map(item => item.draft.line)};
+      const body = {recipe_token: form.elements.recipe_token.value, ...details, servings: form.elements.servings.value.trim(), lines: items.map(requestLine)};
       start.disabled = true;
       status.textContent = auto ? 'Matching imported ingredients…' : 'Looking for ingredient matches…';
       try {
@@ -316,6 +361,7 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
             throw new Error('Could not read the ingredient matches.');
          items.forEach((item, index) => {
             item.match = result.matches[index];
+            if (auto) applyMeasure(item);
             show(item);
          });
          refresh();
@@ -347,6 +393,8 @@ window.setupRecipeMatches = function ({rows, form, ingredientsByName, units, nut
       }
    }
 
+   refresh.needsWeight = needsWeight;
+   refresh.recipeRows = () => items.filter(item => item.match?.status === 'recipe').map(item => item.row);
    start.addEventListener('click', () => run());
    // A later import replaces an unfinished lookup and covers its rows too.
    refresh.autoMatch = fresh => {

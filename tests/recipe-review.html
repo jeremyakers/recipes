@@ -1,0 +1,79 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Recipe review tests</title>
+<form id="form">
+   <input name="name" value="Dip"><input name="servings" value="4"><input name="time" value="0">
+   <input name="calories" value="90"><input name="carbs" value="0"><input name="fat"><input name="protein"><input name="fiber"><input name="ed">
+   <select name="category"><option value="1" selected>Snacks</option><option value="2">Desserts</option></select>
+   <div id="rows"></div>
+   <div id="instructions-editor" contenteditable="true"></div><textarea id="instructions"></textarea>
+</form>
+<button id="start"></button><p id="status"></p>
+<section id="recipe-review" hidden>
+   <h2 id="recipe-review-heading" tabindex="-1"></h2>
+   <details id="review-current"><summary></summary><ul></ul></details>
+   <p id="review-guide"></p>
+   <div id="review-selection"><button id="recipe-review-select-all"></button><button id="recipe-review-select-none"></button></div>
+   <div id="recipe-review-groups"></div>
+   <div class="recipe-review-apply"><p id="review-conflict"></p>
+      <button id="recipe-review-save"></button><button id="recipe-review-apply-selected"></button></div>
+</section>
+<pre id="result">Running</pre>
+<script src="../recipe-ingredient-key.js"></script>
+<script src="../recipe-text-changes.js"></script>
+<script src="../recipe-review.js"></script>
+<script>
+   const $ = id => document.getElementById(id);
+   const result = $('result');
+   const added = [];
+   const saves = [];
+   function row(name, amount, unit, comment) {
+      const item = document.createElement('div');
+      item.innerHTML = `<input data-ingredient-name><input data-ingredient-amount>
+         <select data-ingredient-unit><option value=""></option><option value="3">cups</option><option value="4">tsp</option></select>
+         <input data-ingredient-comment><input type="checkbox" data-ingredient-unmeasured>`;
+      Object.entries({name, amount, unit, comment}).forEach(([field, value]) => {
+         item.querySelector(`[data-ingredient-${field}]`).value = value;
+      });
+      $('rows').append(item);
+   }
+   function expect(value, message) { if (!value) throw new Error(message); }
+
+   try {
+      $('instructions-editor').innerHTML = '<p>1. Bake at 375 degrees.</p><p>2. Stir in ‘/4 cup juice.</p>';
+      row('Onions, raw', '0.5', '3', 'finely chopped');
+      row('Salt', '1', '4', '');
+      row('Milk', '1', '3', 'or coconut milk');
+      const units = {cups: '3', tsp: '4'};
+      const review = setupRecipeReview({
+         form: $('form'), rows: $('rows'), savedRows: [], editor: $('instructions-editor'), source: $('instructions'),
+         start: $('start'), status: $('status'), clean: value => typeof value === 'string' ? value.trim() : '',
+         nameKey: value => value.trim().toLowerCase(), decimal: value => value === '' ? NaN : Number(value),
+         ingredientAmount: value => value === '1/2' ? 0.5 : Number(value || NaN),
+         importedMeasure: line => ({amount: line.amount, unit: line.unit, unitId: units[line.unit],
+            number: line.amount === '1/2' ? 0.5 : Number(line.amount), measured: true, comment: line.comment}),
+         addIngredient: name => added.push(name), replaceIngredient() {}, prepareRow() {},
+         setCategory: value => { $('form').elements.category.value = value; },
+         afterApply: save => saves.push(save), resolveIngredientName: () => null,
+      });
+      const line = (name, amount, unit, comment = '') => ({name, amount, unit, comment});
+      review.show({name: 'Dip', servings: '4', time: '25', calories: '120', category: 'Desserts', instructions: '1. Bake at 350 degrees.\n2. Stir in 1/4 cup juice.',
+         lines: [line('Onions, finely chopped', '1/2', 'cups', 'finely chopped'), line('Salt', '2', 'tsp'), line('Lime juice', '1', 'tsp'), line('Coconut milk', '1', 'cups')]},
+         [], '', review.snapshot());
+      const labels = selector => Array.from(document.querySelectorAll(selector), label => label.textContent).join('|');
+      const optional = labels('#recipe-review-groups > fieldset .recipe-review-change > span > strong');
+      const ready = labels('.recipe-review-ready .recipe-review-change > span > strong');
+      expect(ready === 'Add Lime juice|Add Coconut milk|Time (minutes)|Step 2: “‘” → “1”', `Blank values and new ingredients should start ticked: ${ready}`);
+      expect(optional === 'Salt — change amount|Category|Calories|Step 1: “375” → “350”', `Saved values must wait for a choice: ${optional}`);
+      expect(!/Onions/.test(ready + optional), 'A saved ingredient with its preparation in the note was offered again.');
+
+      $('recipe-review-save').click();
+      const form = $('form').elements;
+      expect(added.join() === 'Lime juice,Coconut milk' && form.time.value === '25', 'Ticked changes were not applied.');
+      expect(form.calories.value === '90' && form.category.value === '1', 'An unticked saved value was replaced.');
+      expect(saves.join() === 'true', 'The one-click save was not requested.');
+      result.textContent = 'PASS';
+   } catch (error) {
+      result.textContent = error.stack;
+   }
+</script>

@@ -306,4 +306,15 @@ foreach ([['baguette','16','count','slices, toasted','Baguette, sliced'], ['bagu
    ['baguette','2','cups','sliced','baguette'], ['light bread','2','count','slices','light bread'],
    ['Baguette, sliced','4','count','slices','Baguette, sliced']] as [$name, $amount, $unit, $comment, $expected])
    expect_extraction($expected, recipe_sliced_loaf(compact('name','amount','unit','comment'))['name'], "slices of $name, $unit");
+$bunch = ['name'=>'scallions', 'amount'=>'2', 'unit'=>'count', 'comment'=>'bunches; large; about 10'];
+$sample['lines'] = [$bunch + ['handwritten'=>'', 'preparation'=>'']];
+$counted = recipe_extract_result(extraction_reply($sample), $categories)['lines'][0];
+expect_extraction(['10', '2 bunches, about 10; large'], [$counted['amount'], $counted['comment']], 'bunched items counted');
+expect_extraction($counted, recipe_bunch_count($counted), 'reopening a counted bunch');
+foreach ([['comment'=>'bunches, about 1 pound'], ['unit'=>'lbs'], ['comment'=>'large; about 10']] as $change)
+   expect_extraction($change + $bunch, recipe_bunch_count($change + $bunch), 'bunch count left alone');
+$reread = recipe_extract_text_result(extraction_reply(['instructions'=>"Intro.\n1. Chill.\n\nYIELD: 2", 'minutes'=>480]));
+expect_extraction(['instructions'=>"Intro.\n\n1. Chill.\n\nYIELD: 2", 'minutes'=>480], $reread, 'page text and time');
+expect_extraction_error(fn() => recipe_extract_text_result(extraction_reply(['instructions'=>'', 'minutes'=>5])),
+   'The recipe extraction service did not return a valid recipe draft.');
 echo "Porridge: source fraction preserved; only explicitly per-serving nutrition copied.\n";

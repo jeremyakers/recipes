@@ -72,7 +72,7 @@ if ($recipeid || $pdfItemId !== false) {
          // uncertain it links to no recipe and fills a new draft here. A
          // reviewed proposal is never offered as a draft again.
          $matchesRecipe = $row && $recipeid && (int) $row['recipe'] === $recipeid
-            && in_array($row['status'], ['existing', 'saved', 'uncertain'], true);
+            && in_array($row['status'], ['new', 'saved_new', 'existing', 'saved', 'uncertain'], true);
          $matchesDraft = $row && !$recipeid && $row['recipe'] === null && $row['status'] === 'uncertain';
          $pdfItem = $matchesRecipe || $matchesDraft ? $row : null;
          if ($pdfItem || ($row && $recipeid && (int) $row['recipe'] === $recipeid))
@@ -231,6 +231,14 @@ if (isset($_POST['save'])) {
 $saved = ($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && $recipeid && ($_SESSION['recipe_editor_saved'] ?? null) === $recipeid;
 if ($saved)
    unset($_SESSION['recipe_editor_saved']);
+$canMark = $importPending || $pdfItem || ($pdfReturn && $pdfReturn['status'] === 'saved' && isset($_GET['pdf_return']));
+$pdfLeft = 0;
+if ($saved && $pdfReturn) {
+   $left = $dbh->prepare("SELECT COUNT(*) FROM pdf_items WHERE job = ? AND id <> ? AND status <> 'reviewed'
+      AND (recipe IS NOT NULL OR status = 'uncertain')");
+   $left->execute([$pdfReturn['job'], $pdfReturn['id']]);
+   $pdfLeft = (int) $left->fetchColumn();
+}
 $savedRows = $recipeid ? recipe_lines($dbh, $recipeid) : [];
 if ($recipeid && !$editingLines) {
    $draftRows = $savedRows;
@@ -325,6 +333,9 @@ function editor_ingredient_row($index, $row, $units, $nutritionFields, $ingredie
              </label>
              <p class="muted" id="complete-existing-help-<?= $index ?>">This updates the shared ingredient when you save, including for other recipes that use it. Enter a positive serving size and at least one nutrient, or clear the checkbox to leave the library entry unchanged.</p>
           </div>
+          <?php foreach (['size', 'ounces_cup', 'cup_estimate'] as $field) { ?>
+             <input type="hidden" name="<?= $prefix ?>[weight][<?= $field ?>]" value="<?= h(is_scalar($row['weight'][$field] ?? null) ? $row['weight'][$field] : '') ?>" data-library-weight="<?= $field ?>">
+          <?php } ?>
           <fieldset class="ingredient-nutrition" data-new-nutrition<?= $showNutrition ? '' : ' hidden disabled' ?>>
               <legend>Nutrition per serving</legend>
               <p class="muted">Use the nutrition label per serving. Enter 0 for a nutrient the label lists as zero. Any nutrients left blank are saved as zero. For volume or count, include the weight per cup or item if it is missing.</p>
@@ -361,8 +372,18 @@ ui_start($title, 'recipes', 'recipe-editor.css');
          <?php } ?>
       </div>
    </div>
-   <?php if ($saved) { ?>
-      <p class="notice" role="status">Recipe saved. <?php if (!$pdfReturn) { ?><a href="editrecipe.php">Add another recipe</a><?php } ?></p>
+   <?php if ($saved && !$pdfReturn) { ?>
+      <p class="notice" role="status">Recipe saved. <a href="editrecipe.php">Add another recipe</a></p>
+   <?php } elseif ($saved) { $reviewed = $pdfReturn['status'] === 'reviewed'; $list = 'pdf-import.php?job=' . $pdfReturn['job']; ?>
+      <div class="notice" role="status">
+         <p><strong><?= $reviewed ? 'Recipe saved and marked reviewed.' : 'Recipe saved, but not marked reviewed yet.' ?></strong>
+            <?php if (!$reviewed && $canMark) { ?>When you have finished checking it, tick “Mark reviewed” below and save again.<?php } ?>
+            <?php if (!$pdfLeft) { ?><?= $reviewed ? 'This import is finished.' : 'It is the only recipe left to review in this import.' ?><?php } ?></p>
+         <div class="actions">
+            <?php if ($pdfLeft) { ?><a class="button primary" href="<?= h($list . '&next=' . (int) $pdfReturn['id']) ?>">Review next recipe</a><?php } ?>
+            <a class="button" href="<?= h($list) ?>">Back to import list</a>
+         </div>
+      </div>
    <?php } ?>
    <?php if ($importPending) { ?>
       <p class="notice" role="status">Imported from PDF. Check the ingredients, directions and nutrition against the scanned pages below.</p>
@@ -418,7 +439,7 @@ ui_start($title, 'recipes', 'recipe-editor.css');
                      <summary></summary>
                      <ul></ul>
                   </details>
-                  <p id="review-guide">Choose changes, tap <strong>Apply selected</strong>, then <strong>Save recipe</strong>. Apply all includes unchecked items and photos, but respects <strong>Keep existing</strong>.</p>
+                  <p id="review-guide">Ticked changes are ready to use. Anything that would replace what you saved is left unticked for you to choose.</p>
                   <div class="actions" id="review-selection">
                      <button type="button" class="button" id="recipe-review-select-all">Select all</button>
                      <button type="button" class="button" id="recipe-review-select-none">Select none</button>
@@ -426,8 +447,8 @@ ui_start($title, 'recipes', 'recipe-editor.css');
                   <div id="recipe-review-groups"></div>
                   <div class="actions recipe-review-apply">
                      <p id="review-conflict" role="alert" tabindex="-1"></p>
-                     <button type="button" class="button primary" id="recipe-review-apply-selected">Apply selected to draft</button>
-                     <button type="button" class="button" id="recipe-review-apply-all">Apply all</button>
+                     <?php if ($pdfItem) { ?><button type="button" class="button primary" id="recipe-review-save">Use these and save</button><?php } ?>
+                     <button type="button" class="button<?= $pdfItem ? '' : ' primary' ?>" id="recipe-review-apply-selected">Apply to draft</button>
                   </div>
                </section>
             <?php } else { ?>
@@ -561,6 +582,7 @@ ui_start($title, 'recipes', 'recipe-editor.css');
          <div id="instructions-editor" role="textbox" aria-label="Instructions" aria-multiline="true" contenteditable="true" hidden><?= recipe_instructions($recipe['instructions'] ?? '') ?></div>
       </section>
 
+       <?php recipe_scan_photo_order($dbh, $recipeid); ?>
        <?php render_recipe_photos($recipeid); ?>
 
        <section class="error ingredient-save-warning" id="ingredient-save-warning" aria-labelledby="ingredient-save-warning-heading" hidden>
@@ -575,7 +597,7 @@ ui_start($title, 'recipes', 'recipe-editor.css');
        <?php if (!$incompletePost) { ?><input type="hidden" name="lines_complete" value="1"><?php } ?>
       <div class="actions save-recipe">
          <button type="submit" class="button primary"<?= $incompletePost ? ' disabled' : '' ?>>Save recipe</button>
-         <?php if ($importPending || $pdfItem || ($pdfReturn && $pdfReturn['status'] === 'saved' && isset($_GET['pdf_return']))) { ?>
+         <?php if ($canMark) { ?>
             <label id="pdf-review-confirm"><input type="checkbox" id="pdf-review-mark" name="pdf_reviewed" value="1"<?= ($_POST['pdf_reviewed'] ?? '') === '1' ? ' checked' : '' ?>> Mark reviewed</label>
          <?php } ?>
          <a href="#ingredients">Ingredients</a>

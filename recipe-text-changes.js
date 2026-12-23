@@ -196,6 +196,72 @@
          start - from + prefix.length, end - from + prefix.length];
    }
 
+   // Printed typography is not a correction: glyph fractions, curly quotes, dashes.
+   function plain(text) {
+      return text.replace(/(\d)\s*(?=[¼½¾⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞])/g, '$1 ')
+         .replace(/[¼½¾⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞]/g, glyph => asciiFractions[glyph])
+         .replace(/⁄/g, '/').replace(/[‘’′]/g, "'").replace(/[“”″]/g, '"').replace(/[–—]/g, '-');
+   }
+
+   const measureWords = ('teaspoon tablespoon tsp tbs tbsp cup pound lb lbs ounce oz gram pinch dash clove slice can bunch ' +
+      'large medium small inch about each to or and of a in on the into cut half thick thin diagonal page see plus ' +
+      'fresh freshly ground chopped minced sliced drained rinsed grated peeled pitted seeded cored shredded divided ' +
+      'trimmed beaten packed finely optional taste toasted grilled cooked uncooked whole').split(' ');
+   const textWords = text => (text.toLowerCase().match(/\p{L}{2,}/gu) || []);
+
+   // Scans misread a letter or drop a space: "qarlic", "uinegar", "choppedfresh".
+   function similar(a, b) {
+      if (a === b || a === b + 's' || b === a + 's' || a === b + 'es' || b === a + 'es') return true;
+      if (Math.min(a.length, b.length) < 4 || Math.abs(a.length - b.length) > 1) return false;
+      let i = 0;
+      while (i < a.length && a[i] === b[i]) i++;
+      return [[1, 1], [1, 0], [0, 1]].some(([x, y]) => a.slice(i + x) === b.slice(i + y));
+   }
+
+   // Index runs of saved lines before the first numbered step (or left over at the
+   // very end) that only repeat the imported ingredient list.
+   function ingredientBlocks(lines, ingredients) {
+      const first = lines.findIndex(line => numbered.test(line.text));
+      const named = ingredients.filter(item => typeof item?.name === 'string' && textWords(item.name).length);
+      if (first < 0 || !named.length) return [];
+      const vocabulary = [...new Set([...measureWords, ...named.flatMap(item =>
+         textWords(`${item.name} ${item.comment || ''} ${item.preparation || ''}`))])];
+      const known = word => vocabulary.some(other => similar(word, other)) ||
+         vocabulary.some(other => other.length > 2 && word.startsWith(other) && vocabulary.includes(word.slice(other.length)));
+      const names = [...new Set(named.flatMap(item => textWords(item.name)))].filter(word => !measureWords.includes(word));
+      const start = /^[^\p{L}\p{N}]*(?:\p{N}|[lIY]\s?\/|about\b|pinch\b|dash\b|a pinch\b)/u;
+      function kind(line, follows) {
+         const text = line.text.replace(/\(page \d+\)/gi, '');
+         const words = textWords(text);
+         // Steps, notes and sentences (such as an introduction) always stay.
+         if (numbered.test(text) || note.test(text) || /^cook.?s note/i.test(text) ||
+             words.length > 5 && /^\p{Lu}.*[.!?]$/u.test(text)) return false;
+         const covered = words.filter(known).length / (words.length || 1);
+         if (start.test(text) && covered >= 0.7 && words.some(word => names.some(name => similar(word, name)) ||
+             known(word) && !measureWords.includes(word))) return true;
+         return follows && words.length > 0 && words.length <= 8 && covered >= 0.75;
+      }
+      const runs = [];
+      const scan = (from, to) => {
+         for (let i = from, run = null; i < to; i++) {
+            if (!kind(lines[i], run && run[1] === i)) continue;
+            if (run && run[1] === i) run[1] = i + 1;
+            else runs.push(run = [i, i + 1]);
+         }
+      };
+      scan(0, first);
+      let tail = lines.length;
+      while (tail > first && kind(lines[tail - 1], true)) tail--;
+      while (tail < lines.length && !start.test(lines[tail].text)) tail++;
+      scan(tail, lines.length);
+      const found = textWords(runs.flatMap(([a, b]) => lines.slice(a, b).map(line => line.text)).join(' '));
+      const recognised = named.filter(item => {
+         const words = textWords(item.name.split(',')[0]);
+         return words.filter(word => found.some(other => similar(word, other) || other.includes(word))).length >= words.length * 0.6;
+      });
+      return recognised.length * 2 >= named.length ? runs : [];
+   }
+
    function recipeTextChanges(editor, source, incoming, ingredientLines = []) {
       if (typeof incoming !== 'string') return [];
       const imported = incoming.replace(photo, '').split(/\r\n?|\n/)
@@ -338,6 +404,58 @@
          };
       }
 
+      // Delete lines and their breaks, keeping photos and any other markup.
+      function removeLines(from, to) {
+         const first = lines[from].points[0][0];
+         const next = lines[to]?.points[0][0];
+         const last = next ? null : lines[from - 1]?.points.at(-1).at(-1);
+         const markers = text => (text.match(photo) || []).join('');
+         return () => {
+            if (rich) {
+               const range = doc.createRange();
+               range.selectNodeContents(rich);
+               range.setStart((last || first).node, last ? last.end : first.start);
+               if (next) range.setEnd(next.node, next.start);
+               const nodes = [];
+               const walker = doc.createTreeWalker(rich);
+               while (walker.nextNode()) nodes.push(walker.currentNode);
+               const gone = nodes.filter(node => range.intersectsNode(node) &&
+                  !node.parentElement.closest('[data-recipe-photo], [contenteditable="false"]') &&
+                  (node.nodeType === 3 || node.tagName === 'BR' &&
+                     range.comparePoint(node.parentNode, Array.prototype.indexOf.call(node.parentNode.childNodes, node)) === 0 &&
+                     range.comparePoint(node.parentNode, Array.prototype.indexOf.call(node.parentNode.childNodes, node) + 1) === 0));
+               const parents = new Set();
+               for (const node of gone) {
+                  for (let parent = node.parentNode; parent !== rich; parent = parent.parentNode) parents.add(parent);
+                  if (node.nodeType !== 3) {
+                     node.remove();
+                     continue;
+                  }
+                  const begin = node === range.startContainer ? range.startOffset : 0;
+                  const end = node === range.endContainer ? range.endOffset : node.length;
+                  node.replaceData(begin, end - begin, markers(node.data.slice(begin, end)));
+               }
+               // Reverse page order visits children before their parents.
+               Array.from(rich.querySelectorAll('*')).reverse().forEach(element => {
+                  if (parents.has(element) && !element.textContent.trim() && !element.matches('[data-recipe-photo]') &&
+                      !element.querySelector('br, img, [data-recipe-photo]')) element.remove();
+               });
+            } else {
+               const begin = last ? last.end : first.start;
+               const end = next ? next.start : source.value.length;
+               const kept = source.value.slice(begin, end).match(
+                  markup ? /<(?!br\b)[^>]*>|\[\[photo:[0-9a-f]{32}\]\]/gi : photo)?.join('') || '';
+               let cleaned = kept;
+               for (let before; before !== cleaned;) {
+                  before = cleaned;
+                  cleaned = cleaned.replace(/<([a-z][a-z0-9]*)\b[^>]*><\/\1>/gi, '');
+               }
+               source.setRangeText(cleaned, begin, end);
+            }
+            notify();
+         };
+      }
+
       if (!lines.length) {
          if (!imported.length) return [];
          const text = imported.join('\n');
@@ -360,7 +478,8 @@
                    start === end && start >= range.start && start <= range.end)) return;
                const beforePart = line.text.slice(start, end);
                const afterPart = after.slice(nextStart, nextEnd);
-               if (beforePart === afterPart) return;
+               if (beforePart === afterPart ||
+                   plain(line.text.slice(0, start) + afterPart + line.text.slice(end)) === plain(line.text)) return;
                const [first, last] = sameEdges(beforePart, afterPart);
                const step = after.match(/^\s*(\d+)[.,:)]?\s+/)?.[1];
                edits.push({label: step ? `Step ${step}` : `Instruction ${i + 1}`, start, end,
@@ -369,28 +488,70 @@
             });
          }
          edits.sort((a, b) => a.start - b.start);
-         for (const edit of edits) {
-            addChange(edit.label, line.text, edit.start, edit.end, edit.afterText, edit.nextStart, edit.nextEnd,
-               () => replace(line, edit.replaceStart, edit.replaceEnd, edit.replacement));
+         if (!edits.length) return;
+         // One entry per line: show the whole line with every fix in it.
+         let fixed = line.text;
+         for (const edit of edits.slice().reverse())
+            fixed = fixed.slice(0, edit.replaceStart) + edit.replacement + fixed.slice(edit.replaceEnd);
+         const [start, end] = [edits[0].start, Math.max(...edits.map(edit => edit.end))];
+         const fix = () => edits.slice().reverse().forEach(edit =>
+            replace(line, edit.replaceStart, edit.replaceEnd, edit.replacement));
+         if (edits.length === 1) {
+            const edit = edits[0];
+            addChange(edit.label, line.text, start, end, edit.afterText, edit.nextStart, edit.nextEnd, fix);
+         } else {
+            changes.push({label: edits.at(-1).label, before: line.text, after: fixed, beforeStart: start, beforeEnd: end,
+               afterStart: start, afterEnd: end + fixed.length - line.text.length, apply: fix});
          }
       }
 
-      const pairs = align(lines.map(line => lineInfo(line.text)), imported.map(lineInfo),
-         (a, b) => lineScore(a, b, lines.length === 1 && imported.length === 1));
+      const blocks = ingredientBlocks(lines, ingredientLines);
+      const listed = new Set(blocks.flatMap(([from, to]) => Array.from({length: to - from}, (_, i) => from + i)));
+      // A lowercase line after an unfinished one is the same sentence, wrapped.
+      const kept = [];
+      lines.forEach((line, i) => {
+         if (listed.has(i)) return;
+         const previous = kept.at(-1);
+         if (previous?.end === i && /^\p{Ll}/u.test(line.text) && !/[.!?:]$/.test(previous.text)) {
+            previous.text += ' ' + line.text;
+            previous.points = [...previous.points, [], ...line.points];
+            previous.end = i + 1;
+         } else {
+            kept.push({text: line.text, points: line.points, at: i, end: i + 1});
+         }
+      });
+      // Changes stay in page order: they are applied from the last to the first.
+      function dropBlocks(before) {
+         while (blocks.length && blocks[0][0] < before) {
+            const [from, to] = blocks.shift();
+            const text = lines.slice(from, to).map(line => line.text).join('\n');
+            changes.push({label: 'Remove ingredient list from the instructions', before: text, after: '',
+               beforeStart: 0, beforeEnd: text.length, afterStart: 0, afterEnd: 0, apply: removeLines(from, to)});
+         }
+      }
+      function updateKept(k, after) {
+         dropBlocks(kept[k].at);
+         updateLine(kept[k], kept[k].at, after);
+      }
+
+      const pairs = align(kept.map(line => lineInfo(line.text)), imported.map(lineInfo),
+         (a, b) => lineScore(a, b, kept.length === 1 && imported.length === 1));
       let importedAt = 0;
       let savedAt = 0;
-      for (const [i, j] of [...pairs, [lines.length, imported.length]]) {
-         const beforeLine = lines[i < lines.length ? i : pairs.length ? savedAt : lines.length];
-         if (i < lines.length) while (savedAt < i) updateLine(lines[savedAt], savedAt++);
+      for (const [i, j] of [...pairs, [kept.length, imported.length]]) {
+         const beforeLine = kept[i < kept.length ? i : pairs.length ? savedAt : kept.length];
+         if (i < kept.length) while (savedAt < i) updateKept(savedAt++);
          while (importedAt < j) {
             const text = imported[importedAt++];
+            dropBlocks(beforeLine ? beforeLine.at : lines.length);
             addChange('Add step', '', 0, 0, text, 0, text.length, insert(beforeLine, [text]));
          }
-         if (i === lines.length) while (savedAt < i) updateLine(lines[savedAt], savedAt++);
-         if (i < lines.length) updateLine(lines[i], i, imported[j]);
+         if (i === kept.length) while (savedAt < i) updateKept(savedAt++);
+         if (i < kept.length) updateKept(i, imported[j]);
          savedAt = i + 1;
          importedAt = j + 1;
       }
+      dropBlocks(lines.length);
       return changes;
    }
 

@@ -91,7 +91,7 @@ function recipe_line_rows($rows)
       if (($row['unmeasured'] ?? '') === '1' && $amount === '' && $unit === '') {
          $lines[$line] = [
             'name' => $name, 'amount' => 0, 'unit' => null, 'comment' => $comment,
-            'nutrition' => $nutrition, 'complete_existing' => $complete,
+            'nutrition' => $nutrition, 'complete_existing' => $complete, 'weight' => [],
          ];
          continue;
       }
@@ -105,6 +105,7 @@ function recipe_line_rows($rows)
       $lines[$line] = [
          'name' => $name, 'amount' => $amount, 'unit' => $unit, 'comment' => $comment,
          'nutrition' => $nutrition, 'complete_existing' => $complete,
+         'weight' => is_array($row['weight'] ?? null) ? $row['weight'] : [],
       ];
    }
    return $lines;
@@ -128,6 +129,20 @@ function recipe_line_nutrition($nutrition, $line)
    }
    $values[] = $values[7] > 0 ? recipe_line_cup_estimate($nutrition['cup_estimate'] ?? null) : '';
    return $values;
+}
+
+// Estimated weights for a library ingredient that has none. A recorded weight always wins.
+function recipe_line_weight($dbh, $id, array $weight): void
+{
+   $ounces = static fn($field) => is_numeric($weight[$field] ?? null) && is_finite((float) $weight[$field])
+      ? max(0, (float) $weight[$field]) : 0;
+   if ($size = $ounces('size'))
+      $dbh->prepare('UPDATE ingredients SET units = IF(units > 0, units, 1), `size` = ? * units
+         WHERE id = ? AND recipe = 0 AND `size` <= 0')->execute([$size, $id]);
+   if ($cup = $ounces('ounces_cup'))
+      $dbh->prepare('UPDATE ingredients SET ounces_cup = ?, cup_estimate = ?
+         WHERE id = ? AND recipe = 0 AND ounces_cup <= 0')
+         ->execute([$cup, recipe_line_cup_estimate($weight['cup_estimate'] ?? null), $id]);
 }
 
 // The caller checks for stale edits inside the transaction and commits or rolls back.
@@ -189,6 +204,7 @@ function save_recipe_lines($dbh, $recipeid, $rows, bool $import = false)
             throw new InvalidArgumentException("Ingredient line $line: nutrition has already changed. Nothing was overwritten. Reload to use the latest values.");
       } elseif ($ingredient) {
          $id = $ingredient['id'];
+         recipe_line_weight($dbh, $id, $row['weight']);
       } else {
          $createIngredient->execute([$row['name'], ...recipe_line_nutrition($row['nutrition'], $line)]);
          $id = $dbh->lastInsertId();
