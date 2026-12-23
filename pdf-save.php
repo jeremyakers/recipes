@@ -9,6 +9,7 @@
 
 require_once __DIR__ . '/recipe-lines.php';
 require_once __DIR__ . '/recipe-duplicates.php';
+require_once __DIR__ . '/recipe-extract.php';
 if (!function_exists('recipe_instructions'))
    require_once __DIR__ . '/header.php';
 
@@ -73,6 +74,8 @@ function pdf_save_listing($draft): array
    foreach (['name', 'category', 'time', 'servings', 'instructions', 'calories', 'carbs',
              'fat', 'protein', 'fiber', 'ed'] as $field)
       $listing[$field] = is_string($draft[$field] ?? null) ? trim($draft[$field]) : '';
+   if (!empty($draft['full_text']))
+      $listing['full_text'] = true; // No second read when the review opens.
    $listing['lines'] = [];
    return $listing;
 }
@@ -90,6 +93,11 @@ function pdf_save_draft($draft): array
             throw new InvalidArgumentException('The extracted recipe has an invalid ingredient line.');
          $row[$field] = trim($line[$field]);
       }
+      if (is_string($line['suggested_amount'] ?? null))
+         $row['suggested_amount'] = trim($line['suggested_amount']);
+      if (is_array($line['range'] ?? null))
+         $row['range'] = $line['range'];
+      $row = recipe_extract_range($row, $result['instructions']);
       // Handwritten margin notes travel with the draft for the editor review.
       if (is_string($line['handwritten'] ?? null))
          $row['handwritten'] = trim($line['handwritten']);

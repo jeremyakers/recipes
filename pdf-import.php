@@ -89,13 +89,44 @@ function pdf_import_item_link(array $row): ?string
    $recipe = (int) $row['recipe'];
    $id = (int) $row['id'];
    $status = (string) $row['status'];
-   if (in_array($status, ['existing','saved'], true) && $recipe)
+   if (in_array($status, ['existing','saved','new','saved_new'], true) && $recipe)
       return 'editrecipe.php?recipeid=' . $recipe . '&review=1&pdf_item=' . $id . '#import';
    if ($status === 'uncertain')
       return $recipe > 0
          ? 'editrecipe.php?recipeid=' . $recipe . '&review=1&pdf_item=' . $id . '#import'
          : 'editrecipe.php?import=1&pdf_item=' . $id . '#import';
    return $recipe > 0 ? 'editrecipe.php?recipeid=' . $recipe . '&pdf_return=' . $id : null;
+}
+
+// The first recipe still to review, starting after $after and wrapping around.
+function pdf_import_next(array $items, int $after = 0): ?string
+{
+   $first = null;
+   $passed = !$after;
+   foreach ($items as $item) {
+      if ((int) $item['id'] === $after) {
+         $passed = true;
+         continue;
+      }
+      if ($item['status'] === 'reviewed' || !($link = pdf_import_item_link($item)))
+         continue;
+      if ($passed)
+         return $link;
+      $first ??= $link;
+   }
+   return $first;
+}
+
+// Say something about a saved-recipe match only when the names differ.
+function pdf_import_item_note(array $item): string
+{
+   $message = trim((string) $item['message']);
+   if (!preg_match('~\A(Matches|Possible match with) the saved recipe "(.*)" \(#\d+\)\. Review before (?:merging|saving); nothing was changed\.\z~s', $message, $match))
+      return $message;
+   $same = static fn($name) => mb_strtolower(trim(str_replace(['’', '‘'], "'", (string) $name)));
+   if ($match[1] === 'Matches' && $same($match[2]) === $same($item['title']))
+      return '';
+   return ($match[1] === 'Matches' ? 'Matches' : 'May be the same as') . " your saved recipe “{$match[2]}”.";
 }
 
 function pdf_import_retry(): void
@@ -288,6 +319,12 @@ if ($job) {
    $status = (string) $job['status'];
    $percent = pdf_import_percent($job);
    $items = dbquery('SELECT id, position, title, pages, recipe, status, message FROM pdf_items WHERE job = ? ORDER BY position', $dbh, [$jobId])->fetchAll();
+   $after = (int) ($_GET['next'] ?? 0);
+   if ($after && ($link = pdf_import_next($items, $after))) {
+      header('Location: ' . $link, true, 303);
+      exit;
+   }
+   $next = pdf_import_next($items);
    ui_start('PDF import', 'recipes', 'pdf-import.css');
    ?>
    <section id="pdf-job" class="panel" data-status="<?= h($status) ?>" data-job="<?= h($job['id']) ?>">
@@ -295,7 +332,7 @@ if ($job) {
          <h1><?= h($job['filename']) ?></h1>
          <span id="pdf-status" class="pdf-status pdf-status-<?= h($status) ?>"><?= h(pdf_import_status_label($status)) ?></span>
       </div>
-      <p class="muted">Added <?= h($job['created_at']) ?> · <a href="index.php?needs_review=1">Needs review</a></p>
+      <p class="muted">Added <?= h($job['created_at']) ?> · <?php if ($items && !$next): ?>All reviewed<?php else: ?><a href="index.php?needs_review=1">Needs review</a><?php endif ?></p>
       <?php if ($status !== 'uploading'): ?>
       <div class="pdf-progress" id="pdf-progress"<?= $percent === null ? ' data-indeterminate' : '' ?>>
          <div class="pdf-progress-bar"<?= $percent !== null ? ' style="width: ' . $percent . '%"' : '' ?>></div>
@@ -325,6 +362,9 @@ if ($job) {
        <h2>Extracted recipes (<?= count($items) ?>)</h2>
        <?php $counts = array_count_values(array_column($items, 'status')); ?>
        <p><strong><?= $counts['reviewed'] ?? 0 ?> of <?= count($items) ?> reviewed</strong> · <?= ($counts['saved'] ?? 0) + ($counts['saved_new'] ?? 0) ?> saved but not marked reviewed</p>
+       <?php if ($next): ?>
+       <p><a class="button primary" id="pdf-next" href="<?= h($next) ?>">Review next recipe</a></p>
+       <?php endif ?>
        <p class="muted">Mark reviewed when you’re finished. This won’t apply any remaining suggestions.</p>
        <?php if (array_filter(array_column($items, 'recipe'))): ?>
        <p><a class="button" id="pdf-repair" href="repair.php?job=<?= h($jobId) ?>">Fill missing data</a></p>
@@ -338,10 +378,10 @@ if ($job) {
             $title = trim((string) $item['title']);
          ?>
          <tr id="item-<?= (int) $item['id'] ?>" class="progress-<?= h($item['status']) ?>">
-            <td><?= h($title !== '' ? $title : '(untitled)') ?><?php if (trim((string) $item['message']) !== '' && !in_array($item['status'], ['saved','saved_new','reviewed'], true)): ?><br><small><?= h($item['message']) ?></small><?php endif ?></td>
+            <td><?= h($title !== '' ? $title : '(untitled)') ?><?php if (($note = pdf_import_item_note($item)) !== '' && !in_array($item['status'], ['saved','saved_new','reviewed'], true)): ?><br><small><?= h($note) ?></small><?php endif ?></td>
             <td><?= h($item['pages']) ?></td>
             <td><span class="pdf-status pdf-item-<?= h((string) $item['status']) ?>"><?= h(pdf_import_item_label((string) $item['status'])) ?></span></td>
-            <td><?php if ($link): ?><a href="<?= h($link) ?>"><?= in_array($item['status'], ['existing','saved'], true) ? 'Review changes' : 'Open' ?></a>
+            <td><?php if ($link): ?><a href="<?= h($link) ?>"><?= in_array($item['status'], ['existing','new','saved','saved_new'], true) ? 'Review changes' : 'Open' ?></a>
                <?php if ($item['recipe'] && in_array($item['status'], ['existing','new','saved','saved_new'], true)): ?>
                   <form method="post" action="pdf-import.php">
                      <?= csrf_field() ?>

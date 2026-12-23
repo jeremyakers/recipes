@@ -1,5 +1,11 @@
 <?php
 require __DIR__ . '/../recipe-extract.php';
+// pdf-save loads the web header only when this function is absent. These pure
+// normalization tests must not load configuration or connect to a database.
+if (!function_exists('recipe_instructions')) {
+   function recipe_instructions($html) { return $html; }
+}
+require_once __DIR__ . '/../pdf-save.php';
 
 function expect_extraction($expected, $actual, string $label): void
 {
@@ -49,6 +55,87 @@ expect_extraction('1/8', recipe_estimate_pinch(['comment' => '2 pinches'] + $pep
 expect_extraction($draft, recipe_extract_result(extraction_reply($draft), $categories), 'draft shape and fraction');
 $blank = array_map(static fn($value) => is_array($value) ? [] : '', $draft);
 expect_extraction($blank, recipe_extract_result(extraction_reply($blank), $categories), 'blank draft');
+
+$rangeInstructions = '1. Puree ¼ cup lemon juice with the rest of the ingredients in a blender or food processor until the texture is slightly chunky. Taste and, if desired, stir in more lemon juice.';
+$rangeDraft = $draft;
+$rangeDraft['instructions'] = $rangeInstructions;
+$rangeDraft['lines'] = [['name' => 'freshly squeezed lemon juice', 'amount' => '1/4 to 1/3',
+   'unit' => 'cups', 'comment' => '', 'suggested_amount' => '1/3', 'handwritten' => '', 'preparation' => '']];
+$rangeResult = recipe_extract_result(extraction_reply($rangeDraft), $categories);
+$rangeLine = ['name' => 'freshly squeezed lemon juice', 'amount' => '1/4', 'unit' => 'cups',
+   'comment' => 'Range: 1/4 to 1/3 cup', 'handwritten' => '', 'preparation' => '',
+   'range' => ['min' => '1/4', 'max' => '1/3']];
+expect_extraction($rangeLine, $rangeResult['lines'][0], 'explicit instruction amount wins inside the source range');
+expect_extraction($rangeInstructions, $rangeResult['instructions'], 'range normalization leaves instructions unchanged');
+expect_extraction($rangeLine, recipe_extract_range($rangeLine, $rangeInstructions),
+   'reopening a normalized PDF draft is idempotent');
+$legacyRange = $rangeDraft['lines'][0];
+unset($legacyRange['suggested_amount']);
+expect_extraction($rangeLine, recipe_extract_range($legacyRange, $rangeInstructions),
+   'a legacy PDF range uses a clear instruction amount');
+$savedRange = pdf_save_draft($rangeDraft);
+expect_extraction($rangeLine['range'], $savedRange['lines'][0]['range'],
+   'pdf_save_draft retains structured range endpoints');
+expect_extraction($rangeLine['amount'], $savedRange['lines'][0]['amount'], 'pdf_save_draft normalizes amount');
+expect_extraction($rangeLine['comment'], $savedRange['lines'][0]['comment'], 'pdf_save_draft retains range note');
+expect_extraction($savedRange, pdf_save_draft($savedRange), 'saving a normalized range draft is idempotent');
+
+foreach ([
+   [['name'=>'Red or green bell peppers, chopped', 'comment'=>'seeded, chopped'],
+      'Red bell peppers, chopped', 'seeded, chopped — Substitute: green bell peppers'],
+   [['name'=>'Fresh cilantro or fresh flat-leaf parsley, chopped', 'comment'=>'chopped'],
+      'Fresh cilantro, chopped', 'chopped — Substitute: fresh flat-leaf parsley'],
+   [['name'=>'Salt and pepper', 'comment'=>''], 'Salt and pepper', ''],
+   [['name'=>'Butter or olive oil', 'comment'=>'softened'], 'Butter', 'softened — Substitute: olive oil'],
+   [['name'=>'half or whole', 'comment'=>''], 'half or whole', ''],
+   [['name'=>'salt or to taste', 'comment'=>''], 'salt or to taste', ''],
+   [['name'=>'chopped or sliced onions', 'comment'=>''], 'chopped or sliced onions', ''],
+   [['name'=>'Butter', 'comment'=>'Substitute: oil'], 'Butter', 'Substitute: oil'],
+] as [$input, $name, $comment]) {
+   $alt = recipe_extract_alternative($input);
+   expect_extraction([$name, $comment], [$alt['name'], $alt['comment']], 'alternative ' . $input['name']);
+   expect_extraction($alt, recipe_extract_alternative($alt), 'alternative is stable ' . $input['name']);
+}
+$choiceDraft = $draft;
+$choiceDraft['lines'] = [['name'=>'fresh cilantro or fresh flat-leaf parsley', 'amount'=>'1/4 to 1/2',
+   'suggested_amount'=>'1/2', 'unit'=>'cups', 'comment'=>'finely chopped', 'preparation'=>'finely chopped',
+   'handwritten'=>'3/4']];
+$choice = pdf_save_draft(recipe_extract_result(extraction_reply($choiceDraft), $categories))['lines'][0];
+expect_extraction(['fresh cilantro','1/2','cups','finely chopped','3/4'],
+   [$choice['name'],$choice['amount'],$choice['unit'],$choice['preparation'],$choice['handwritten']],
+   'one chosen ingredient with its original preparation and margin note');
+expect_extraction('finely chopped — Substitute: fresh flat-leaf parsley — Range: 1/4 to 1/2 cup',
+   $choice['comment'], 'keep both substitute and range in a saved PDF proposal');
+
+$modelRange = recipe_extract_range(['name' => 'lemon juice', 'amount' => '1/4–1/3', 'unit' => 'cups',
+   'comment' => 'divided', 'suggested_amount' => '1/3']);
+expect_extraction('1/3', $modelRange['amount'], 'valid model choice is used without a clear instruction amount');
+expect_extraction('divided — Range: 1/4 to 1/3 cup', $modelRange['comment'], 'range note preserves existing notes');
+expect_extraction(['min'=>'1/4', 'max'=>'1/3'], $modelRange['range'], 'en-dash range endpoints');
+$fallbackRange = recipe_extract_range(['name' => 'lemon juice', 'amount' => '¼—⅓', 'unit' => 'cups',
+   'comment' => '', 'suggested_amount' => '2']);
+expect_extraction('1/4', $fallbackRange['amount'], 'out-of-bounds model choice falls back to the lower endpoint');
+expect_extraction(['min'=>'1/4', 'max'=>'1/3'], $fallbackRange['range'], 'unicode fractions and em dash');
+$unrelatedRange = recipe_extract_range(['name' => 'lemon juice', 'amount' => '1/4 to 1/3', 'unit' => 'cups',
+   'comment' => '', 'suggested_amount' => '1/3'], 'Add 1/4 cup orange juice.');
+expect_extraction('1/3', $unrelatedRange['amount'], 'another ingredient does not override the model choice');
+$middle = recipe_extract_range(['name'=>'water', 'amount'=>'1½–2½', 'unit'=>'cups',
+   'comment'=>'', 'suggested_amount'=>'2'], 'Blend 1½ cups flour with water.');
+expect_extraction('2', $middle['amount'], 'choose a model-suggested interior amount, not the amount of flour');
+expect_extraction('Range: 1 1/2 to 2 1/2 cups', $middle['comment'], 'mixed fraction range');
+$ambiguousInstructions = recipe_extract_range(['name' => 'lemon juice', 'amount' => '1/4 to 1/3', 'unit' => 'cups',
+   'comment' => '', 'suggested_amount' => '1/3'], 'Use 1/4 cup lemon juice, or use 1/3 cup lemon juice.');
+expect_extraction('1/3', $ambiguousInstructions['amount'], 'different instruction mentions defer to the model choice');
+$countRange = recipe_extract_range(['name' => 'eggs', 'amount' => '1-2', 'unit' => 'count',
+   'comment' => '', 'suggested_amount' => '2'], 'Add 1 egg.');
+expect_extraction('1', $countRange['amount'], 'count range uses the explicit singular ingredient mention');
+expect_extraction('Range: 1 to 2', $countRange['comment'], 'count range note omits the internal count unit');
+foreach (['1/4 or 1/3', '1-1/2', '2 to 1'] as $amount) {
+   $ambiguous = recipe_extract_range(['name' => 'lemon juice', 'amount' => $amount, 'unit' => 'cups',
+      'comment' => '', 'suggested_amount' => '1/4']);
+   expect_extraction($amount, $ambiguous['amount'], "ambiguous or invalid range $amount stays unchanged");
+   expect_extraction(false, isset($ambiguous['range']), "ambiguous or invalid range $amount has no metadata");
+}
 
 $marginAnnotation = array_replace($draft, ['lines' => [['name' => 'Flour', 'amount' => '1 1/4', 'unit' => 'cups',
    'comment' => '', 'handwritten' => '3 1/3', 'preparation' => '']]]);
@@ -215,4 +302,19 @@ expect_extraction(['name' => 'Rolled Oats', 'amount' => '1 1/2', 'unit' => 'cups
 expect_extraction('6', $notes['protein'], 'per-serving protein');
 expect_extraction('', $notes['calories'], 'whole-batch calories not copied or calculated');
 expect_extraction('', $notes['fat'], 'whole-batch fat not copied or calculated');
+foreach ([['baguette','16','count','slices, toasted','Baguette, sliced'], ['baguette','1','count','','baguette'],
+   ['baguette','2','cups','sliced','baguette'], ['light bread','2','count','slices','light bread'],
+   ['Baguette, sliced','4','count','slices','Baguette, sliced']] as [$name, $amount, $unit, $comment, $expected])
+   expect_extraction($expected, recipe_sliced_loaf(compact('name','amount','unit','comment'))['name'], "slices of $name, $unit");
+$bunch = ['name'=>'scallions', 'amount'=>'2', 'unit'=>'count', 'comment'=>'bunches; large; about 10'];
+$sample['lines'] = [$bunch + ['handwritten'=>'', 'preparation'=>'']];
+$counted = recipe_extract_result(extraction_reply($sample), $categories)['lines'][0];
+expect_extraction(['10', '2 bunches, about 10; large'], [$counted['amount'], $counted['comment']], 'bunched items counted');
+expect_extraction($counted, recipe_bunch_count($counted), 'reopening a counted bunch');
+foreach ([['comment'=>'bunches, about 1 pound'], ['unit'=>'lbs'], ['comment'=>'large; about 10']] as $change)
+   expect_extraction($change + $bunch, recipe_bunch_count($change + $bunch), 'bunch count left alone');
+$reread = recipe_extract_text_result(extraction_reply(['instructions'=>"Intro.\n1. Chill.\n\nYIELD: 2", 'minutes'=>480]));
+expect_extraction(['instructions'=>"Intro.\n\n1. Chill.\n\nYIELD: 2", 'minutes'=>480], $reread, 'page text and time');
+expect_extraction_error(fn() => recipe_extract_text_result(extraction_reply(['instructions'=>'', 'minutes'=>5])),
+   'The recipe extraction service did not return a valid recipe draft.');
 echo "Porridge: source fraction preserved; only explicitly per-serving nutrition copied.\n";

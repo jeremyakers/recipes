@@ -53,9 +53,13 @@ It groups consecutive pages by title and checks for existing recipes before
 creating anything. New recipes have public text like other recipes; only
 upload recipes you intend to publish. Source page pictures are home-only.
 
-New recipes stay in **Needs review** until you confirm review. Applying a
-suggestion checks **Mark reviewed** beside **Save recipe**. Uncheck it
-before saving if you want to finish later. The import list distinguishes
+New recipes stay in **Needs review** until you confirm review. **Use these
+changes and save** applies the ticked changes, fills in nutrition and weights,
+saves, and marks the recipe reviewed. It stops and names an ingredient it
+could not work out. Changes to amounts, nutrition, numbers in the directions or
+the category you already saved start unticked. Weights and nutrition the model
+estimates are listed under **What was estimated** on the recipe.
+**Apply to draft** lets you check first; tick **Mark reviewed** when you save. The import list distinguishes
 saved edits from reviewed items. You can also mark a row reviewed there
 without applying suggestions.
 Missing ingredients, instructions or nutrition independently keep a recipe in
@@ -137,6 +141,25 @@ To add ingredients without comparing the other fields, switch to **Ingredients
 only**. **Whole recipe** fills empty fields and can replace instructions when
 you explicitly choose that option.
 
+For an ingredient range, the import uses the amount called for in the
+directions or the model's best choice within the range. When neither gives
+a usable choice, it starts at the lower end. The note keeps the full range.
+For example, “¼ to ⅓ cup” with “Puree ¼ cup” starts at ¼ cup. Review can
+also suggest correcting a range in the saved recipe text separately from
+adding or updating the ingredient.
+
+When the recipe offers a choice, the importer uses one ingredient for
+nutrition and lists the other as a substitute in the note. For example,
+“red or green bell peppers” can become red bell peppers with the note
+“Substitute: green bell peppers.” The recipe text keeps both options.
+
+Matching asks the local model for USDA's own names first, so “extra-virgin
+olive oil” finds olive oil and “baguette” finds French bread. Foods with
+every nutrient and a weight for the recipe's unit are offered first. If the
+model still picks one without them, it is asked again with only complete
+foods. Counted items such as bread slices use the closest USDA portion, with
+“Estimated weight” in the note.
+
 For a linked recipe, **1 count** means one full batch (all its servings).
 Use **1/2 count** for half a batch, or enter a specific weight or volume.
 When an import names a linked recipe without a quantity, it defaults to one
@@ -184,6 +207,10 @@ can outweigh one missing nutrient. If USDA lists calories and three of the
 four gram values, the fourth starts at an editable **0 (assumed)**. The list
 still says 4/5. A missing calorie count or serving weight is not inferred.
 New and incomplete ingredients trigger matching when applied from an import.
+Confident matches for newly added ingredients fill the draft automatically.
+The draft estimate shows when matching is in progress. Check any remaining
+gaps in the ingredient list. Updates to shared library entries still require
+your approval, and nothing is saved until you save the recipe.
 
 The recipe editor warns before adding an ingredient without the data needed
 to estimate nutrition. Match the ingredients, enter label values in Details,

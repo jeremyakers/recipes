@@ -73,6 +73,7 @@
 <section class="panel browse-instructions" aria-labelledby="recipe-instructions">
    <h2 id="recipe-instructions">Instructions</h2>
    <?php if (trim($row['instructions'] ?? '') === '') { ?><p class="muted">No instructions recorded.</p><?php } ?>
+   <?php recipe_scan_photo_order($dbh, $recipe); ?>
    <div class="table-wrap"><?php show_recipe_photos($recipe, $row['instructions'] ?? ''); ?></div>
 </section>
 <?php ui_end(); ?>

@@ -39,5 +39,6 @@ $ingredients = $draft['usdaOnly'] || !$draft['lines'] ? []
    : dbquery('SELECT name FROM ingredients WHERE NOT (' . EMPTY_INGREDIENT_SQL . ') ORDER BY name', $dbh)->fetchAll(PDO::FETCH_COLUMN);
 $recipes = !$draft['lines'] ? [] : dbquery('SELECT name FROM recipes ORDER BY name', $dbh)->fetchAll(PDO::FETCH_COLUMN);
 $matches = match_recipe_ingredients($draft, $ingredients, $recipes, 'preparation_catalog',
-   static fn($body) => ingredient_match_qwen(recipe_import_endpoint(), $body));
+   static fn($body) => ingredient_match_qwen(recipe_import_endpoint(), $body), true,
+   $draft['usdaOnly'] ? null : ingredient_match_item_grams($dbh));
 echo json_encode(['matches' => $matches], JSON_INVALID_UTF8_SUBSTITUTE);

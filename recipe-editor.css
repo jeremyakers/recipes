@@ -205,6 +205,8 @@
    border-radius: 8px;
 }
 
+.recipe-review-ready > summary { padding-block: 6px; font-weight: 600; color: var(--green); }
+.recipe-review-ready > .recipe-review-group { margin-top: 8px; }
 .recipe-review-group legend { padding-inline: 4px; font-weight: 600; }
 
 .recipe-review-change {

@@ -33,17 +33,30 @@ function pdf_ingredients(PDO $db, array $draft, array $names): array
    if (recipe_title_matches($draft['name'], $saved)) return $draft;
    $recipes = array_column($saved, 'name');
    $matches = match_recipe_ingredients($draft + ['usdaOnly' => false], $names, $recipes, 'preparation_catalog',
-      static fn($request) => ingredient_match_qwen(recipe_import_endpoint(), $request));
+      static fn($request) => ingredient_match_qwen(recipe_import_endpoint(), $request), true,
+      ingredient_match_item_grams($db));
    $used = [];
    foreach ($matches as $i => $match) {
+      // Fill an unmeasured line with the quantity the instructions state.
+      $measure = $draft['lines'][$i]['amount'] === '' ? $match['measure'] : null;
+      if ($measure) {
+         $draft['lines'][$i]['amount'] = $measure['amount'];
+         $draft['lines'][$i]['unit'] = $measure['unit'];
+         $note = implode(' — ', array_filter([$draft['lines'][$i]['comment'], $measure['note']]));
+         if (mb_strlen($note) <= 255) $draft['lines'][$i]['comment'] = $note; // recipe_ingredients.comment
+      }
       $name = $match['existing'] ?? $draft['lines'][$i]['name'];
       $key = recipe_extract_name_key($name);
       if (isset($used[$key])) continue;
       $used[$key] = true;
       if ($match['status'] === 'existing')
          $draft['lines'][$i]['name'] = $name;
-      if ($match['status'] === 'matched' && $match['food'])
+      if ($match['status'] === 'matched' && $match['food']) {
          $draft['lines'][$i]['nutrition'] = $match['food'];
+         $note = implode(' — ', array_filter([$draft['lines'][$i]['comment'], $match['food']['size_note'] ?? '',
+            empty($match['food']['nutrition_estimate']) ? '' : 'Estimated nutrition']));
+         if (mb_strlen($note) <= 255) $draft['lines'][$i]['comment'] = $note; // recipe_ingredients.comment
+      }
    }
    return $draft;
 }

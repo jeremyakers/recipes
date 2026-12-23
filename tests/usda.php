@@ -125,4 +125,6 @@ expect_usda([], usda_search_results(['foods' => []]), 'empty search is successfu
 expect_usda(null, usda_search_results(['status' => 'error']), 'upstream failure is not an empty search');
 expect_usda(null, usda_food_details(['status' => 'error']), 'upstream error is not a food');
 
+expect_usda(8 * 29.4, usda_grams_per_cup(['foodPortions'=>[['amount'=>1, 'modifier'=>'fl oz', 'gramWeight'=>29.4]]], null), 'fluid ounces are a volume');
+expect_usda(null, usda_grams_per_cup(['foodPortions'=>[['amount'=>1, 'modifier'=>'oz', 'gramWeight'=>28.35]]], null), 'plain ounces are not');
 echo "USDA fixture tests passed\n";

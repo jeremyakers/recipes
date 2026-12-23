@@ -196,4 +196,146 @@ expect_match(170006, $exact['food']['fdcId'], 'exact equivalent candidate replac
 expect_match(90.0, round($exact['food']['ounces_cup'] * 28.349523125, 3), 'exact candidate weight');
 expect_match(false, isset($exact['food']['cup_estimate']) || str_contains($exact['reason'], 'Estimated'),
    'exact match has no estimate flag');
+
+// Cook's wording, unusable first choices and counted slices.
+$nutrients = static fn($fiber = 1) => array_map(static fn($id, $n) => ['nutrient'=>['id'=>$id,
+   'unitName'=>$id === 1008 ? 'KCAL' : 'G'], 'amount'=>$n], [1008, 1003, 1004, 1005, 1079], [100, 1, 1, 1, $fiber]);
+$evoo = ['fdcId'=>50, 'description'=>'Oil, olive, extra virgin', 'dataType'=>'Foundation'];
+$oil = ['fdcId'=>51, 'description'=>'Oil, olive, salad or cooking', 'dataType'=>'SR Legacy', 'foodNutrients'=>$nutrients(),
+   'foodPortions'=>[['amount'=>1, 'modifier'=>'cup', 'gramWeight'=>216]]];
+$brandLoaf = ['fdcId'=>52, 'description'=>'BAGUETTE', 'dataType'=>'Branded', 'foodNutrients'=>$nutrients()];
+$loaf = ['fdcId'=>53, 'description'=>'Bread, French or Vienna', 'dataType'=>'Survey (FNDDS)', 'foodNutrients'=>$nutrients(),
+   'foodPortions'=>[['portionDescription'=>'1 slice, snack-size', 'modifier'=>'62014', 'gramWeight'=>10],
+      ['portionDescription'=>'1 baguette (about 22" long)', 'modifier'=>'63986', 'gramWeight'=>324],
+      ['portionDescription'=>'1 cup, NFS', 'modifier'=>'10010', 'gramWeight'=>45],
+      ['portionDescription'=>'1 NLEA serving', 'gramWeight'=>50],
+      ['portionDescription'=>'Quantity not specified', 'modifier'=>'90000', 'gramWeight'=>64]]];
+expect_match([0=>['label'=>'slice, snack-size','grams'=>10.0], 1=>['label'=>'baguette (about 22" long)','grams'=>324.0]],
+   ingredient_match_portions($loaf), 'only whole items are offered for a count');
+$bread = ['name'=>'Bruschetta', 'instructions'=>'', 'usdaOnly'=>false, 'lines'=>[
+   ['name'=>'extra-virgin olive oil', 'amount'=>'1', 'unit'=>'tbs', 'comment'=>''],
+   ['name'=>'Baguette, sliced', 'amount'=>'16', 'unit'=>'count', 'comment'=>'slices, 1/4-inch thick'],
+]];
+$pantry = [50=>$evoo, 51=>$oil, 52=>$brandLoaf, 53=>$loaf];
+$pantryCatalog = static fn($queries, $ids) => ['foods'=>$pantry, 'results'=>array_map(static fn($q)=>match ($q) {
+   'extra-virgin olive oil' => [$evoo], 'olive oil' => [$oil], 'Baguette, sliced' => [$brandLoaf, $loaf],
+   'bread french' => [$loaf], default => [] }, $queries)];
+$steps = [];
+$clerk = static function ($body) use (&$steps) {
+   $payload = json_decode($body['messages'][1]['content'], true);
+   $steps[] = $payload;
+   $portion = static fn($row, $id, $key) => (object) ((array) match_decision($row, 'matched', null, $id) + ['portion'=>$key]);
+   return match (count($steps)) {
+      1 => [(object) ['row'=>0, 'searches'=>['olive oil']], (object) ['row'=>1, 'searches'=>['bread french']]],
+      2 => [match_decision(0, 'matched', null, 50), $portion(1, 53, 0)],
+      default => [match_decision(0, 'matched', null, 51)],
+   };
+};
+$filled = match_recipe_ingredients($bread, [], [], $pantryCatalog, $clerk, true);
+expect_match(3, count($steps), 'search names, match, then retry only what is unusable');
+expect_match([51, 50], array_column($steps[1]['lines'][0]['usda'], 'fdcId'), 'complete food offered before an empty one');
+expect_match([['extra-virgin olive oil'], [51]], [array_column($steps[2]['lines'], 'name'),
+   array_column($steps[2]['lines'][0]['usda'], 'fdcId')], 'retry offers complete options for the failed row alone');
+expect_match(51, $filled[0]['food']['fdcId'], 'an empty first choice is replaced');
+expect_match(216.0, round($filled[0]['food']['ounces_cup'] * 28.349523125, 3), 'oil has its cup weight');
+expect_match([53, 10.0, 'Estimated weight: 10 g each (USDA slice, snack-size)'], [$filled[1]['food']['fdcId'],
+   round($filled[1]['food']['size'] * 28.349523125, 3), $filled[1]['food']['size_note']], 'slice weight is a flagged estimate');
+$steps = [];
+$unsure = match_recipe_ingredients($bread, [], [], $pantryCatalog, static function ($body) use (&$steps) {
+   $steps[] = 1;
+   return count($steps) === 1 ? [] : [match_decision(0, 'review'), match_decision(1, 'review')];
+}, true);
+expect_match([3, 'review', 'review'], [count($steps), $unsure[0]['status'], $unsure[1]['status']], 'an unsure answer is not pushed into a match');
+$steps = [];
+$refusing = static function ($body) use (&$steps) {
+   $steps[] = 1;
+   if (count($steps) === 1) throw new RuntimeException('No names.');
+   return count($steps) === 2 ? [match_decision(0, 'matched', null, 50),
+      (object) ((array) match_decision(1, 'matched', null, 53) + ['portion'=>99])] : [match_decision(0, 'unmatched')];
+};
+$kept = match_recipe_ingredients($bread, [], [], $pantryCatalog, $refusing, true);
+expect_match([50, 53, null], [$kept[0]['food']['fdcId'], $kept[1]['food']['fdcId'], $kept[1]['food']['size']],
+   'without better names the original choice stays, with no invented portion');
+
+// A saved bulb is offered for one clove only with its weight; weightless entries are not.
+$clove = ['name'=>'Soup', 'instructions'=>'', 'usdaOnly'=>false,
+   'lines'=>[['name'=>'garlic clove', 'amount'=>'1', 'unit'=>'count', 'comment'=>'']]];
+$row = json_decode(ingredient_match_prompt($clove, ['Garlic, raw', 'Garlic, cloves', 'garlic powder'], [], [],
+   ['Garlic, raw'=>56.7, 'Garlic, cloves'=>3.15])['messages'][1]['content'], true)['lines'][0];
+expect_match([['Garlic, raw', 'Garlic, cloves'], ['Garlic, raw'=>56.7, 'Garlic, cloves'=>3.15]],
+   [$row['existingIngredients'], $row['existingItemGrams']], 'counted rows see saved item weights');
+// A missing cut weight never makes generic ginger lose to a rounded branded label.
+$gingerRoot = ['fdcId'=>60, 'description'=>'Ginger root, raw', 'dataType'=>'SR Legacy', 'foodNutrients'=>$nutrients()];
+$gingerJar = ['fdcId'=>61, 'description'=>'GINGER MINCED', 'dataType'=>'Branded', 'servingSize'=>5, 'servingSizeUnit'=>'g',
+   'householdServingFullText'=>'1 tsp', 'foodNutrients'=>$nutrients()];
+$gingerLine = ['name'=>'Fresh ginger, minced', 'amount'=>'2', 'unit'=>'tsp', 'comment'=>''];
+expect_match([60, 61], array_column(ingredient_match_offers($gingerLine, [[['fdcId'=>61, 'dataType'=>'Branded'],
+   ['fdcId'=>60, 'dataType'=>'SR Legacy']]], [60=>$gingerRoot, 61=>$gingerJar]), 'fdcId'), 'generic offered before a tiny branded serving');
+
+// Everything left unfilled comes from one more model call, range-checked.
+$lines = [['Fresh ginger, minced','2','tsp',''], ['nonfat, sugarfree, strawberry yogurt','1','cups',''],
+   ['crushed ice','3','cups',''], ['Balsamic Dressing','','','(page 152)'], ['Eggs, hard-cooked','2','count','']];
+$import = ingredient_match_input((object) ['name'=>'Mix', 'instructions'=>'Drizzle 1 tablespoon dressing over each salad.', 'servings'=>'6',
+   'lines'=>array_map(static fn($l) => (object) (array_combine(['name','amount','unit','comment'], $l)
+      + ($l[0] === 'Eggs, hard-cooked' ? ['weightOnly'=>true] : [])), $lines)]);
+expect_match(['6', true], [$import['servings'], $import['lines'][4]['weightOnly']], 'servings and weight-only rows accepted');
+$sweet = ['fdcId'=>62, 'description'=>'Yogurt, strawberry, nonfat', 'dataType'=>'SR Legacy', 'foodNutrients'=>$nutrients(),
+   'foodPortions'=>[['amount'=>1, 'modifier'=>'cup', 'gramWeight'=>245]]];
+$shelf = static fn($queries, $ids) => ['foods'=>[60=>$gingerRoot, 62=>$sweet],
+   'results'=>array_map(static fn($q) => match ($q) {'Fresh ginger, minced'=>[$gingerRoot],
+      'nonfat, sugarfree, strawberry yogurt'=>[$sweet], default=>[]}, $queries)];
+$estimate = static fn(array $values) => (object) ($values + array_fill_keys(['itemGrams','cupGrams','calories','carbs','fat',
+   'protein','fiber','amount','unit','note'], null));
+$asked = [];
+$cook = static function ($body) use (&$asked, $estimate) {
+   $payload = json_decode($body['messages'][1]['content'], true);
+   if (isset($payload['lines'][0]['need'])) {
+      $asked[] = $payload;
+      return [$estimate(['row'=>0, 'cupGrams'=>96]),
+         $estimate(['row'=>1, 'cupGrams'=>245, 'calories'=>50, 'carbs'=>8, 'fat'=>0, 'protein'=>4, 'fiber'=>0]),
+         $estimate(['row'=>2, 'cupGrams'=>140, 'calories'=>0, 'carbs'=>0, 'fat'=>0, 'protein'=>0, 'fiber'=>0]),
+         $estimate(['row'=>3, 'amount'=>6, 'unit'=>'tbs', 'note'=>'1 tablespoon per serving']),
+         $estimate(['row'=>4, 'itemGrams'=>50])];
+   }
+   if (isset($payload['lines'][0]['usda'])) {
+      expect_match([0,1,2,3], array_column($payload['lines'], 'row'), 'weight-only rows are not matched');
+      return [match_decision(0, 'matched', null, 60), match_decision(1, 'matched', null, 62), match_decision(2, 'unmatched')];
+   }
+   return [];
+};
+$out = match_recipe_ingredients($import, [], [], $shelf, $cook, true);
+expect_match([1, '6'], [count($asked), $asked[0]['servings']], 'one estimate call with servings');
+expect_match([['cupWeight'], ['nutrition','cupWeight'], ['nutrition','cupWeight'], ['amount'], ['itemWeight']],
+   array_column($asked[0]['lines'], 'need'), 'only missing values are asked for');
+expect_match(['matched','matched','matched','recipe','weight'], array_column($out, 'status'), 'every row is filled');
+$grams = static fn($oz) => round($oz * 28.349523125, 2);
+expect_match([60, 96.0, 'typical weight'], [$out[0]['food']['fdcId'], $grams($out[0]['food']['ounces_cup']),
+   $out[0]['food']['cup_estimate']], 'generic ginger with an estimated cup weight');
+expect_match([null, 'Estimate: nonfat, sugarfree, strawberry yogurt', 50.0, 100, true], [$out[1]['food']['fdcId'],
+   $out[1]['food']['description'], $out[1]['food']['calories'], $out[1]['food']['serving_size'],
+   $out[1]['food']['nutrition_estimate']], 'sweetened yogurt rejected for a sugar-free row');
+expect_match([true, 0.0, 140.0], [str_starts_with($out[2]['reason'], 'Estimated'), $out[2]['food']['calories'],
+   $grams($out[2]['food']['ounces_cup'])], 'ice is estimated');
+expect_match([['amount'=>'6', 'unit'=>'tbs', 'note'=>'1 tablespoon per serving'], null, null],
+   [$out[3]['measure'], $out[3]['food'], $out[0]['measure']], 'stated amount on a reference row');
+expect_match([50.0, 'Estimated weight: 50 g each'], [$grams($out[4]['food']['size']), $out[4]['food']['size_note']], 'weight only');
+
+// Implausible values and a failed call leave rows as they were.
+$iceOnly = ['lines'=>[$import['lines'][2]]] + $import;
+foreach ([['calories'=>0, 'carbs'=>50, 'cupGrams'=>140], ['calories'=>950, 'carbs'=>0, 'cupGrams'=>140],
+   ['calories'=>0, 'carbs'=>0, 'cupGrams'=>900]] as $bad) {
+   $calls = 0;
+   $left = match_recipe_ingredients($iceOnly, [], [], $shelf, static function ($body) use (&$calls, $estimate, $bad) {
+      $payload = json_decode($body['messages'][1]['content'], true);
+      return isset($payload['lines'][0]['need']) ? [$estimate($bad + ['row'=>0, 'fat'=>0, 'protein'=>0, 'fiber'=>0])]
+         : (isset($payload['lines'][0]['usda']) ? [match_decision(0, 'unmatched')] : []);
+   }, true)[0];
+   expect_match(['unmatched', null], [$left['status'], $left['food']], 'implausible estimate ignored');
+}
+$left = match_recipe_ingredients($iceOnly, [], [], $shelf, static function ($body) {
+   $payload = json_decode($body['messages'][1]['content'], true);
+   if (isset($payload['lines'][0]['need'])) throw new RuntimeException('Busy.');
+   return isset($payload['lines'][0]['usda']) ? [match_decision(0, 'unmatched')] : [];
+}, true)[0];
+expect_match(['unmatched', null, null], [$left['status'], $left['food'], $left['measure']], 'failed estimate keeps the match result');
 echo "Ingredient matching fixture tests passed.\n";
