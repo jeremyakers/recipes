@@ -219,7 +219,11 @@
             } else {
                const number = decimal(after);
                if (!Number.isFinite(number) || decimal(before) === number) continue;
-               if (key === 'time' && decimal(before) > 0 && isStepTime(number, recipe.instructions, pasted)) continue;
+               if (key === 'time' && decimal(before) > 0) {
+                  const inStep = isStepTime(number, recipe.instructions, pasted);
+                  // An estimate only questions a saved time that is shorter than one printed step.
+                  if (recipe.estimated_minutes ? !inStep || number < decimal(before) : inStep) continue;
+               }
             }
             items.push({label, before, after, optional: key !== 'name' && decimal(before) > 0, apply: () => { field.value = after; }});
          }

@@ -521,6 +521,8 @@ try {
    pdf_test_expect(json_decode($item['payload'], true)['lines'][0]['range'] === $range,
       'Reopening the proposal needs the printed range, not just the chosen amount.');
 
+   pdf_test_expect(pdf_save_draft(['full_text'=>true, 'lines'=>[]])['full_text'] ?? false, 'A complete scan must not be read again.');
+
    // Estimated weights fill blanks in the shared library, never a recorded weight.
    $dbh->exec("INSERT INTO ingredients (name, `size`, units, ounces_cup) VALUES ('no weight', 0, 0, 0), ('weighed', 12, 6, 5)");
    foreach (['no weight', 'weighed'] as $name) {

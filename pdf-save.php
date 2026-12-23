@@ -74,6 +74,8 @@ function pdf_save_listing($draft): array
    foreach (['name', 'category', 'time', 'servings', 'instructions', 'calories', 'carbs',
              'fat', 'protein', 'fiber', 'ed'] as $field)
       $listing[$field] = is_string($draft[$field] ?? null) ? trim($draft[$field]) : '';
+   if (!empty($draft['full_text']))
+      $listing['full_text'] = true; // No second read when the review opens.
    $listing['lines'] = [];
    return $listing;
 }

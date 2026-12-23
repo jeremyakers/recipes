@@ -1003,7 +1003,8 @@
             // Imports read before whole-page text was kept are read once more; the first reading still works.
             if (!result.recipe.full_text) {
                status.textContent = 'Reading the full page…';
-               const reply = await fetch(`pdf-text.php?item=${encodeURIComponent(pdfItem)}`).catch(() => null);
+               const reply = await fetch(`pdf-text.php?item=${encodeURIComponent(pdfItem)}`,
+                  {signal: AbortSignal.timeout(90000)}).catch(() => null);
                const text = reply?.ok ? await reply.json().catch(() => null) : null;
                if (clean(text?.instructions)) Object.assign(result.recipe, {instructions: text.instructions, estimated_minutes: text.minutes});
             }
