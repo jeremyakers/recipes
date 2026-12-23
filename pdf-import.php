@@ -381,7 +381,7 @@ if ($job) {
             <td><?= h($title !== '' ? $title : '(untitled)') ?><?php if (($note = pdf_import_item_note($item)) !== '' && !in_array($item['status'], ['saved','saved_new','reviewed'], true)): ?><br><small><?= h($note) ?></small><?php endif ?></td>
             <td><?= h($item['pages']) ?></td>
             <td><span class="pdf-status pdf-item-<?= h((string) $item['status']) ?>"><?= h(pdf_import_item_label((string) $item['status'])) ?></span></td>
-            <td><?php if ($link): ?><a href="<?= h($link) ?>"><?= in_array($item['status'], ['existing','saved'], true) ? 'Review changes' : 'Open' ?></a>
+            <td><?php if ($link): ?><a href="<?= h($link) ?>"><?= in_array($item['status'], ['existing','new','saved','saved_new'], true) ? 'Review changes' : 'Open' ?></a>
                <?php if ($item['recipe'] && in_array($item['status'], ['existing','new','saved','saved_new'], true)): ?>
                   <form method="post" action="pdf-import.php">
                      <?= csrf_field() ?>

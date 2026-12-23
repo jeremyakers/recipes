@@ -12,7 +12,7 @@ const RECIPE_EXTRACT_UNITS = ['', 'oz', 'g', 'tsp', 'tbs', 'cups', 'lbs', 'count
 
 // Shared by new scans and by the text-only reread of older ones (pdf-text.php).
 const RECIPE_EXTRACT_TEXT_RULES = <<<'RULES'
-"instructions" is the complete text of the recipe other than its title, ingredient list and nutrition box, in page order: the introduction paragraph (often above or beside the ingredient list), every numbered step, the YIELD line and every cook's note or tip. Copy each part completely, word for word, to its end, including continuation columns and pages. Put a blank line between parts and keep each part on one line, joining wrapped lines and words hyphenated across lines. Never include ingredient list lines or nutrition box values.
+"instructions" is the complete text of the recipe other than its title, ingredient list and nutrition box, in page order: the introduction paragraph (often above or beside the ingredient list), every numbered step, the YIELD line and every cook's note or tip. Copy each part completely, word for word, to its end, including continuation columns and pages. Put a blank line between parts and keep each part on one line, joining wrapped lines and words hyphenated across lines. Never include ingredient list lines, nutrition box values or a nutrition heading such as "For a 130-calorie appetizer".
 When the page states a total time, the time in minutes is that total. Otherwise estimate the realistic total minutes to make the recipe from its steps, including preparation, cooking, marinating, standing and chilling, using the shortest time the page allows for each; "at least 8 hours or overnight" counts as 480.
 RULES;
 
